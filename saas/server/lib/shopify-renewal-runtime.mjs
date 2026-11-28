@@ -2,13 +2,16 @@
 // context and transport; no environment edits or credential inputs are accepted.
 import {createShopifyTokenPolicy,createShopifyTokenExchange} from './shopify-token-exchange.mjs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {tokenFromRequest,verifySessionToken} from './security.mjs';
-import {metaStrictJson} from './meta-publication-bounded.mjs';
-import {assertRuntimeRenewalOwner,assertRuntimeRenewalIdentity,assertRuntimeRenewalReviewable,assertRuntimeRenewalClaim,prepareRuntimeRenewalChange,reviewRuntimeRenewal,runtimeRenewalStatus,runtimeRenewalCompletion,runtimeRenewalDigest,runtimeRenewalError,RUNTIME_RENEWAL_LEDGER,RUNTIME_RENEWAL_WORKSPACE} from './shopify-renewal-runtime-permit.mjs';
+import {decryptCredentials,tokenFromRequest,verifySessionToken} from './security.mjs';
+import {metaBoundedBytes,metaStrictJson} from './meta-publication-bounded.mjs';
+import {CATALOGUE_SHOP_ID} from './shopify-catalogue-evidence.mjs';
+import {classifyShopifyCredential} from './shopify-credential-metadata.mjs';
+import {assertRuntimeRenewalOwner,assertRuntimeRenewalIdentity,assertRuntimeRenewalReviewable,assertRuntimeRenewalClaim,prepareRuntimeRenewalChange,reviewRuntimeRenewal,runtimeRenewalStatus,runtimeRenewalCompletion,runtimeRenewalDigest,runtimeRenewalError,RUNTIME_RENEWAL_LEDGER,RUNTIME_RENEWAL_WORKSPACE,RUNTIME_RENEWAL_DOMAIN} from './shopify-renewal-runtime-permit.mjs';
 export const SHOPIFY_RUNTIME_RENEWAL_PATH='/api/owner/shopify-runtime-renewal';
 export const runtimeRenewalAction=(method,path)=>method==='GET'&&['review','status'].some(x=>path===SHOPIFY_RUNTIME_RENEWAL_PATH+'/'+x)
-  ||method==='POST'&&['approve','run','close'].some(x=>path===SHOPIFY_RUNTIME_RENEWAL_PATH+'/'+x);
+  ||method==='POST'&&['approve','run','close','verify'].some(x=>path===SHOPIFY_RUNTIME_RENEWAL_PATH+'/'+x);
 const fail=code=>{throw runtimeRenewalError(code);};
+const SHOPIFY_IDENTITY_QUERY='query RunvaraShopifyAccessCheck { shop { id myshopifyDomain } }';
 export function createShopifyRuntimeRenewal({env={},store,integrations,fetchImpl,withWorkspaceLock,now=Date.now,monotonic=()=>performance.now()}={}) {
   const flag=env.RUNVARA_OWNER_SHOPIFY_RUNTIME_RENEWAL??'disabled/v1';
   if(flag==='disabled/v1')return null;
@@ -73,6 +76,37 @@ export function createShopifyRuntimeRenewal({env={},store,integrations,fetchImpl
         approval:record?{requestId:record.id,previousRequestId:record.previousRequestId,expiresAt:record.expiresAt,remainingMs:Math.max(0,Math.min(300000,Date.parse(record.expiresAt)-t))}:null,
         outcome:outcome?.outcome==='stored'?'stored':outcome?.outcome==='claimed_reconcile_no_replay'?'uncertain':record?.status==='closed'?'closed':record?'approved':'none'};
     },
+    // Explicit owner action. Send only the access token tied to the current closed receipt.
+    async verify(auth,body,{signal}={}) {
+      if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length)fail('VERIFICATION_INPUT');
+      return withWorkspaceLock(RUNTIME_RENEWAL_WORKSPACE,async()=>{
+        auth=await fresh(auth);
+        const checkedAt=time(),result=runtimeRenewalStatus(auth,checkedAt).at(-1);
+        const receipt=auth.state.shopifyTokenExchanges?.at(-1);
+        if(signal?.aborted||result?.status!=='closed'||result.outcome!=='stored'||receipt?.requestId!==result.requestId||receipt.tokenExpiresAt<=checkedAt)fail('VERIFICATION_UNAVAILABLE');
+        const connection=auth.state.connections.find(row=>row.id===receipt.binding.connectionId);
+        const credentials=decryptCredentials(connection.encryptedCredentials,env.CREDENTIALS_KEY);
+        if(credentials?.mode!=='client_credentials'||credentials.storeDomain!==RUNTIME_RENEWAL_DOMAIN||credentials.tokenExchangeRequestId!==receipt.requestId
+          ||credentials.expiresAt!==receipt.tokenExpiresAt||!classifyShopifyCredential(credentials,checkedAt).metadataCompatible)fail('VERIFICATION_UNAVAILABLE');
+        const bytes=await metaBoundedBytes(async timeoutSignal=>{
+          const response=await fetchImpl(`https://${RUNTIME_RENEWAL_DOMAIN}/admin/api/${receipt.binding.apiVersion}/graphql.json`,{
+            method:'POST',redirect:'error',signal:signal?AbortSignal.any([signal,timeoutSignal]):timeoutSignal,
+            headers:{'X-Shopify-Access-Token':credentials.accessToken,'Content-Type':'application/json',Accept:'application/json','Accept-Encoding':'identity'},
+            body:JSON.stringify({query:SHOPIFY_IDENTITY_QUERY})
+          });
+          if(response.headers.get('x-shopify-api-version')!==receipt.binding.apiVersion){
+            void response.body?.cancel().catch(()=>{});
+            fail('VERIFICATION_VERSION');
+          }
+          return response;
+        },{maxBytes:8192,mediaType:'application/json'});
+        const reply=metaStrictJson(bytes),shop=reply?.data?.shop;
+        if(reply?.errors!==undefined||shop?.id!==CATALOGUE_SHOP_ID||shop.myshopifyDomain!==RUNTIME_RENEWAL_DOMAIN)fail('VERIFICATION_REFUSED');
+        const current=await fresh(auth);
+        if(signal?.aborted||current.state._revision!==auth.state._revision||time()>=receipt.tokenExpiresAt)fail('VERIFICATION_UNAVAILABLE');
+        return {schema:'runvara-shopify-access-check/v1',verified:true};
+      });
+    },
     async approve(auth,body,{signal}={}) {
       return withWorkspaceLock(RUNTIME_RENEWAL_WORKSPACE,async()=>{
         auth=await fresh(auth);const review=verifyReview(auth,body);const {saved,record}=await persist(auth,'approve',review,()=>{time();if(signal?.aborted)fail('CANCELLED');});
@@ -118,7 +152,7 @@ export function createShopifyRuntimeRenewal({env={},store,integrations,fetchImpl
   });
 }
 
-// Bound the private production mutation body independently of the general HTTP
+// Bound the private action body independently of the general HTTP
 // server timeout. Duplicate JSON members and reserved keys fail closed.
 export async function readRuntimeRenewalBody(req) {
   if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))fail('INPUT_INVALID');

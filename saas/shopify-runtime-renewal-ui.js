@@ -47,6 +47,7 @@
       if(id==='runtime-renewal-check')return true;
       if(id==='runtime-renewal-stop')return Boolean(snapshot?.canClose&&(!unknown||pending&&pending.phase!=='close'&&pending.requestId===a?.requestId));
       if(unknown)return false;
+      if(id==='runtime-renewal-verify')return snapshot?.outcome==='stored'&&snapshot.terminal&&!snapshot.canClose;
       if(id==='runtime-renewal-review')return !draft&&(!snapshot||snapshot.canReview);
       if(id==='runtime-renewal-approve')return Boolean(draft&&open(draft.requestId));
       if(id==='runtime-renewal-run')return Boolean(snapshot?.canRun&&a&&open(a.requestId));
@@ -62,20 +63,24 @@
       if(pending&&next.approval?.requestId===pending.requestId&&next.terminal&&(pending.phase!=='close'||!next.canClose))clearMarker();
     }
     async function action(kind){
-      const ids={review:'runtime-renewal-review',approve:'runtime-renewal-approve',run:'runtime-renewal-run',status:'runtime-renewal-check',close:'runtime-renewal-stop'};
+      const ids={review:'runtime-renewal-review',approve:'runtime-renewal-approve',run:'runtime-renewal-run',status:'runtime-renewal-check',close:'runtime-renewal-stop',verify:'runtime-renewal-verify'};
       if(!allowed(ids[kind]))return;
       const write=['approve','run','close'].includes(kind),r=kind==='approve'?draft:snapshot?.approval;
       if(kind==='approve'&&!window.confirm('Approve one renewal for the existing Packsmart Shopify connection? Existing credentials go only to wavtzm-vy.myshopify.com. It replaces verified expired access, retaining product, inventory and order-read capabilities for about 24 hours. Credentials or tokens could be misused if exposed. The server reads saved workspace data internally and keeps audit/retention records. No import or order read. This approval does not execute the renewal; Run once is separate.'))return;
       if(kind==='run'&&!window.confirm('Run this approved Shopify renewal once now? An uncertain attempt will not be retried. Stopping afterwards does not revoke an issued token.'))return;
       const epoch=generation,current=()=>generation===epoch&&owner();
-      busy=true;cancel=new AbortController();message=write?'Waiting for the saved result. Do not repeat.':'Checking saved authorization only.';render();
+      busy=true;cancel=new AbortController();message=write?'Waiting for the saved result. Do not repeat.':kind==='verify'?'Checking access with Shopify.':'Checking saved authorization only.';render();
       const started=performance.now();
       try{
         if(write)mark(kind,r.requestId);
         const body=kind==='approve'?draft:write?{requestId:r.requestId,expectedRevision:snapshot.expectedRevision}:undefined;
-        const value=await request(BASE+'/'+kind,{...(write?{method:'POST',body:JSON.stringify(body)}:{}),shopifyRuntimeRequest:true,signal:cancel.signal,isCurrent:current});
+        const value=await request(BASE+'/'+kind,{...(write||kind==='verify'?{method:'POST',body:JSON.stringify(body??{})}:{}),shopifyRuntimeRequest:true,signal:cancel.signal,isCurrent:current});
         if(!current())return;
-        if(kind==='review'){draft=review(value);observe(draft.requestId,value.remainingMs,started);message='Review ready. Approval and Run once are separate actions.';}
+        if(kind==='verify'){
+          if(!exact(value,'schema verified')||value.schema!=='runvara-shopify-access-check/v1'||value.verified!==true)throw Error('Invalid access result');
+          message='Shopify accepted the renewed access.';
+        }
+        else if(kind==='review'){draft=review(value);observe(draft.requestId,value.remainingMs,started);message='Review ready. Approval and Run once are separate actions.';}
         else{
           accept(value,started,write?r.requestId:null);draft=null;
           if(kind==='approve'&&snapshot.outcome==='approved'&&snapshot.canRun)clearMarker();
@@ -86,7 +91,8 @@
         }
       }catch(error){if(current()){
         draft=null;
-        if(write||unknown||pending){message='Stopped. Check result before any further action. An uncertain operation must not be repeated.';unknown=true;}
+        if(kind==='verify')message='Shopify access could not be verified. The saved renewal result is unchanged.';
+        else if(write||unknown||pending){message='Stopped. Check result before any further action. An uncertain operation must not be repeated.';unknown=true;}
         else{snapshot=null;message='Saved authorization could not be read. Check result again. This read submitted no approval or renewal.';}
         if(error.status===401||error.status===403)onAuthFailure?.();
       }}
@@ -102,7 +108,7 @@
       root.append(node('p','One attempt, up to five minutes including processing. Existing scopes: read_inventory, read_orders, read_products. No scope expansion or order/customer queries. Stop does not revoke an issued token.'));
       if(a)root.append(node('p','Permission ends: '+a.expiresAt));
       const row=node('div','');row.className='button-row';
-      for(const [kind,id,text] of [['review','runtime-renewal-review','Review renewal'],['approve','runtime-renewal-approve','Approve this renewal'],['run','runtime-renewal-run','Run once'],['status','runtime-renewal-check','Check result'],['close','runtime-renewal-stop','Stop permission']]){
+      for(const [kind,id,text] of [['review','runtime-renewal-review','Review renewal'],['approve','runtime-renewal-approve','Approve this renewal'],['run','runtime-renewal-run','Run once'],['status','runtime-renewal-check','Check result'],['close','runtime-renewal-stop','Stop permission'],['verify','runtime-renewal-verify','Verify Shopify access']]){
         const b=node('button',text);b.id=id;b.type='button';b.className=kind==='approve'||kind==='run'?'primary':'secondary';b.disabled=!allowed(id);b.onclick=()=>action(kind);row.append(b);
       }
       root.append(row);const result=node('p',message);result.id='runtime-renewal-result';result.setAttribute('role','status');root.append(result);

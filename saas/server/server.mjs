@@ -1450,10 +1450,10 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
         if(runtimeRenewalRoute){
           const cancellation=new AbortController(),interrupt=()=>cancellation.abort();
           req.once('aborted',interrupt);res.once('close',interrupt);
+          const action=pathname.slice(SHOPIFY_RUNTIME_RENEWAL_PATH.length+1);
           try {
             assertRuntimeRenewalOwner(auth);
             if(draining||req.aborted||res.destroyed)throw Error('Interrupted');
-            const action=pathname.slice(SHOPIFY_RUNTIME_RENEWAL_PATH.length+1);
             let result;
             if(req.method==='GET'){
               if(action==='review'){const review=shopifyRuntimeRenewal.review(auth);result={schema:'runvara-shopify-runtime-review/v2',review,remainingMs:Math.max(0,Date.parse(review.expiresAt)-Date.now())};}
@@ -1462,14 +1462,19 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             else {
               if(req.headers.origin!==new URL(publicUrl).origin||req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))throw Error('Origin refused');
               const body=await readRuntimeRenewalBody(req);
-              await shopifyRuntimeRenewal[action==='close'?'revoke':action](auth,body,{signal:cancellation.signal});
-              const state=await store.get(auth.session.workspaceId,{exactSnapshot:true});
-              result=shopifyRuntimeRenewal.ownerStatus({...auth,state});
+              if(action==='verify')result=await shopifyRuntimeRenewal.verify(auth,body,{signal:cancellation.signal});
+              else{
+                await shopifyRuntimeRenewal[action==='close'?'revoke':action](auth,body,{signal:cancellation.signal});
+                const state=await store.get(auth.session.workspaceId,{exactSnapshot:true});
+                result=shopifyRuntimeRenewal.ownerStatus({...auth,state});
+              }
             }
             if(draining||req.aborted||res.destroyed)throw Error('Interrupted');
             send(res,200,result,{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
           } catch {
-            if(!res.destroyed)send(res,409,{error:'Stopped. Check the saved result; do not repeat an uncertain action.',code:'SHOPIFY_RUNTIME_STOPPED'},{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+            if(!res.destroyed)send(res,409,action==='verify'
+              ?{error:'Shopify access could not be verified.',code:'SHOPIFY_RUNTIME_VERIFICATION_FAILED'}
+              :{error:'Stopped. Check the saved result; do not repeat an uncertain action.',code:'SHOPIFY_RUNTIME_STOPPED'},{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
           } finally {req.off('aborted',interrupt);res.off('close',interrupt);}
           return;
         }

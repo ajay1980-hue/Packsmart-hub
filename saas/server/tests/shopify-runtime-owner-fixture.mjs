@@ -10,6 +10,7 @@ export async function runtimeOwnerFixture(t,options={}){
   const state=options.state??expiredState({legacy:false});state.connections[0].id=RUNTIME_RENEWAL_CONNECTION;state.shopifyTokenExchanges[0].binding.connectionId=RUNTIME_RENEWAL_CONNECTION;
   const env={...renewalEnv(state),RUNVARA_QUIET_SHOPIFY_TOKEN_EXCHANGE:'disabled/v1',RUNVARA_OWNER_SHOPIFY_RUNTIME_RENEWAL:'enabled/v1',...options.env},issued=[];
   const f=await maintenanceFixture({...options,states:[state],env,providerFetch:async(url,init)=>{
+    if(url==='https://wavtzm-vy.myshopify.com/admin/api/2026-07/graphql.json'&&options.verify)return options.verify(url,init);
     assert.equal(url,'https://wavtzm-vy.myshopify.com/admin/oauth/access_token');assert.equal(init.method,'POST');assert.equal(init.redirect,'error');issued.push({method:init.method});
     return options.issuer?options.issuer(f):tokenResponse();
   }});t?.after(f.close);
