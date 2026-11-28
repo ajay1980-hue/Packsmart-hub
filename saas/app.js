@@ -489,7 +489,7 @@
     const tokenWrite=path===shopifyTokenPath && method==='POST' && config.shopifyTokenSubmission===true && tokenDescriptor(state.data?.shopifyTokenExchange)?.enabled===true;
     const p2gRequest=path==='/api/owner/parcel2go-credentials'&&config.parcel2goCredentialRequest===true&&state.data?.parcel2goCredentialEntry&&['GET','POST'].includes(method);
     const p2gQuoteRequest=path==='/api/owner/parcel2go-sandbox-quote'&&config.parcel2goQuoteRequest===true&&state.data?.parcel2goSandboxQuote&&['GET','POST'].includes(method);
-    const runtimeRequest=config.shopifyRuntimeRequest===true&&state.data?.shopifyRuntimeRenewal?.enabled===true&&((method==='GET'&&['review','status'].some(action=>path==='/api/owner/shopify-runtime-renewal/'+action))||(method==='POST'&&['approve','run','close'].some(action=>path==='/api/owner/shopify-runtime-renewal/'+action)));
+    const runtimeRequest=config.shopifyRuntimeRequest===true&&state.data?.shopifyRuntimeRenewal?.enabled===true&&((method==='GET'&&['review','status'].some(action=>path==='/api/owner/shopify-runtime-renewal/'+action))||(method==='POST'&&['approve','run','close','verify'].some(action=>path==='/api/owner/shopify-runtime-renewal/'+action)));
     if (state.session?.ownerWorkspace && !ownerWorkspaceClosed && !runtimeRequest && !p2gRequest && !p2gQuoteRequest && !(method === 'GET' && ['/api/auth/session', '/api/bootstrap'].includes(path)) && !catalogueRead && !catalogueWrite && !credentialDiagnosticRead && !productReadinessRead && !tokenRead && !tokenWrite) {
       throw Object.assign(new Error('This action is not released in owner workspace mode.'), { code: 'OWNER_WORKSPACE_ACTION_CLOSED' });
     }
