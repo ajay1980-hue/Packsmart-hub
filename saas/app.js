@@ -235,6 +235,9 @@
     root.append(node('p','Currency comes from the shop response. Stock is shown per source variant; bundles and components are not added together. On-hand, committed and incoming stock remain unknown.'));
     const run=c.run;
     root.append(node('p',run ? 'Request '+run.requestId+': '+run.status+'. Last source capture: '+(run.sourceCapturedAt || 'Not confirmed')+'. Multi-page snapshot consistency is unverified.' : 'No catalogue run is confirmed for this release.'));
+    if(run?.status==='imported'&&Number.isInteger(run.bundleReviewCount)&&run.bundleReviewCount>0){
+      root.append(node('p',run.bundleReviewCount+(run.bundleReviewCount===1?' bundle variant needs':' bundle variants need')+' component review. Sellable stock is unknown.'));
+    }
     if(c.requestId) {
       root.append(node('p','Approved window ends: '+c.expiresAt+'. Maximum '+c.limits.pages+' pages, '+c.limits.products+' products. One attempt; no automatic retry.'));
       const start=node('button','Import current Shopify catalogue once');start.id='catalogue-import-start';start.type='button';start.className='primary';start.disabled=!catalogueCanRun();
@@ -290,7 +293,12 @@
       const group=node('details','');group.append(node('summary',status+' source records ('+rows.length+') — retail eligibility not verified'));
       for(const p of rows){const kind=p.catalogueClassification?.kind || 'unclassified';
         group.append(node('p',p.title+' — '+kind+(p.catalogueClassification?.basis==='sku_hint_unverified'?' (SKU hint only)':'')+(p.catalogueObserved===false?' — absent from latest capture; retained history':'')));
-        for(const v of p.variants || [])group.append(node('p',(v.sku || v.id)+' | '+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id+(v.catalogueEvidence?.components?.source==='shopify_product_bundle'?' | Bundle variant mapping unverified':'')));
+        for(const v of p.variants || []){
+          const components=v.catalogueEvidence?.components;
+          const bundleNote=components?.source==='shopify_bundle_components_missing'?' | Shopify component lists are empty':
+            components?.complete===false?' | Bundle variant mapping unverified':'';
+          group.append(node('p',(v.sku || v.id)+' | '+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id+bundleNote));
+        }
       }root.append(group);
     }
   }

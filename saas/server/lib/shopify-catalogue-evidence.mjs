@@ -72,17 +72,17 @@ export function inspectCatalogueSourceFields(product,capturedAt){
     captureSelectedOptions(v.selectedOptions);
   }
 }
-function assertCatalogueProductBundle(product,node) {
+function hasCatalogueProductBundleComponents(product,node) {
   if(!keys(node,['id','updatedAt','bundleComponents'])||node.id!==product.id||node.updatedAt!==product.updatedAt)fail('product_bundle_parent_mismatch');
   const connection=node.bundleComponents;
   if(!keys(connection,['nodes','pageInfo'])||!keys(connection.pageInfo,['hasNextPage','hasPreviousPage'])
     ||connection.pageInfo.hasNextPage!==false||connection.pageInfo.hasPreviousPage!==false
     ||!Array.isArray(connection.nodes)||connection.nodes.length>30)fail('product_bundle_response_incomplete');
-  if(!connection.nodes.length)fail('product_and_variant_components_missing');
   for(const entry of connection.nodes){
     if(!keys(entry,['componentProduct'])||!keys(entry.componentProduct,['id'])
       ||!id(entry.componentProduct.id,'Product')||entry.componentProduct.id===product.id)fail('product_bundle_component_invalid');
   }
+  return connection.nodes.length>0;
 }
 
 export function captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt,now=Date.now(),productBundle}={}){
@@ -116,15 +116,17 @@ export function captureCatalogueVariantEvidence(product,variant,node,{context,sh
     if(!Number.isSafeInteger(x.quantity)||x.quantity<1||x.quantity>1000000)fail('component_quantity_invalid');
     relations.add(x.id);variants.add(x.productVariant.id);return {relationId:x.id,componentVariantId:x.productVariant.id,consumedQuantity:x.quantity};
   });
-  const productLevel=node.requiresComponents&&!components.length;
-  if(productLevel){
+  let componentEvidence={complete:true,entries:components};
+  if(node.requiresComponents&&!components.length){
     if(productBundle===undefined)fail('required_components_missing');
-    assertCatalogueProductBundle(product,productBundle);
+    const hasParentComponents=hasCatalogueProductBundleComponents(product,productBundle);
+    // An explicit empty result from both levels confirms catalogue identity only.
+    componentEvidence={complete:false,entries:[],source:hasParentComponents?'shopify_product_bundle':'shopify_bundle_components_missing'};
   }
   return {schema:'runvara-catalogue-structured-source/v1',workspaceId:context.workspaceId,connectionId:context.connectionId,revisionAtCapture:context.revision,
     sourceAccountId:shop.id,sourceDomain:shop.myshopifyDomain,productId:product.id,variantId:variant.id,capturedAt,
     productUpdatedAt:node.product.updatedAt,variantUpdatedAt:node.updatedAt,priceDecimal:node.price,currency:shop.currencyCode,
-    ...options,components:productLevel?{complete:false,entries:[],source:'shopify_product_bundle'}:{complete:true,entries:components},
+    ...options,components:componentEvidence,
     onlineStorePublicationObserved:node.product.status==='ACTIVE'&&node.product.onlineStoreUrl!==null,
     retailPolicyStatus:'unverified',componentRolePolicyStatus:'unverified',raw:structuredClone(node)};
 }

@@ -175,7 +175,7 @@ export async function readBoundedCatalogue({config,fetchImpl,assertCurrent,conte
           seen.add(parent.id);
           for(const {product,variant,node,capturedAt} of pendingBundles.get(parent.id)){
             variant.catalogueEvidence=captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt,productBundle:parent});
-            // Parent evidence cannot prove each selling variant's stock or component quantities.
+            // Without variant components, stock and component quantities remain unknown.
             variant.available=variant.inventory=variant.stock.available=null;
             product.inventory=product.stock.available=null;
           }
@@ -216,7 +216,7 @@ function publicRun(run) {
   if(!run) return null;
   return {requestId:run.requestId,status:run.status,startedAt:run.startedAt,completedAt:run.completedAt || null,code:run.code || null,
     productCount:run.productCount ?? null,variantCount:run.variantCount ?? null,currency:run.currency || null,sourceAccountId:run.sourceAccountId || null,
-    sourceDomain:DOMAIN,sourceCapturedAt:run.sourceCapturedAt || null,snapshotConsistency:'unverified'};
+    bundleReviewCount:run.bundleReviewCount ?? null,sourceDomain:DOMAIN,sourceCapturedAt:run.sourceCapturedAt || null,snapshotConsistency:'unverified'};
 }
 export function catalogueStatus(state,policy) {
   const run=policy ? ledger(state).find(r=>r.requestId===policy.requestId) : ledger(state).at(-1);
@@ -292,8 +292,10 @@ export function createCatalogueImporter({store,integrations,env,policy,fetchImpl
     });
     next.products.push(...incoming.values());
     assertCatalogueReplacementPreserved(current,next);
+    const variants=stage.products.flatMap(product=>product.variants);
     const completed={...record,status:'imported',sourceRevision:reservationRevision,completedAt:new Date().toISOString(),sourceCapturedAt:stage.completedAt,sourceAccountId:stage.shop.id,currency:stage.shop.currencyCode,
-      productCount:stage.products.length,variantCount:stage.products.reduce((n,p)=>n+p.variants.length,0),pages:stage.pages,bytes:stage.totalBytes,payloadDigest:digest(stage.products)};
+      productCount:stage.products.length,variantCount:variants.length,bundleReviewCount:variants.filter(v=>v.catalogueEvidence.components.complete===false).length,
+      pages:stage.pages,bytes:stage.totalBytes,payloadDigest:digest(stage.products)};
     next.shopifyCatalogueImports=ledger(next).map(r=>r.requestId===record.requestId?completed:r);
     addAudit(next,{type:'shopify_catalogue_imported',actor:auth.session.sub,detail:{requestId:record.requestId,sourceAccountId:stage.shop.id,currency:stage.shop.currencyCode,productCount:completed.productCount,payloadDigest:completed.payloadDigest}});
     validateActor(next,auth.session);
