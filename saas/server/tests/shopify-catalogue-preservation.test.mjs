@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {fixture,product,page,response,catalogueState,ID,DOMAIN} from './shopify-catalogue-import-fixture.mjs';
+import {fixture,product,page,response,componentNode,catalogueState,ID,DOMAIN} from './shopify-catalogue-import-fixture.mjs';
 import {assertCatalogueSavedPreservation,assertCatalogueReplacementPreserved} from '../lib/shopify-catalogue-preservation.mjs';
+import {compactStateBytes} from '../lib/catalogue-save-capacity.mjs';
+import {compactCatalogueProductSource,restoreCatalogueProductSource} from '../lib/shopify-catalogue-source.mjs';
 const shop='gid://shopify/Shop/105939173710';
 function stateWithCost() {
   const s=catalogueState();s.products=[{id:'gid://shopify/Product/1',provider:'shopify',source:{accountId:shop,domain:DOMAIN},variants:[{id:'gid://shopify/ProductVariant/1',sku:'TEST-1',price:12.30}]}];
@@ -110,4 +112,106 @@ for(const sku of ['constructor','toString','__proto__']) {
 test('ordinary NEW SKU keeps own ID cost through complete HTTP/store import',async t=>{
   const state=idCostState(),p=product();p.variants.nodes[0].sku='NEW';const f=await fixture(t,{state,providerFetch:()=>response(page([p]))});assert.equal((await f.submit()).status,200);
   const saved=f.fake.states.get(ID),v=saved.products[0].variants[0];assert.equal((saved.economics[v.sku]||saved.economics[v.id]).landed,6);assert.equal(f.calls.filter(c=>c.method==='PATCH').length,2);
+});
+
+test('production-scale synthetic catalogue fits the existing workspace guard with all source evidence',async t=>{
+  const initialBytes=1_577_155,hardBytes=2_097_152;
+  const state=stateWithCost();
+  let variantCount=0;
+  const products=Array.from({length:112},(_,index)=>{
+    const p=product(index+1,{
+      status:index<15?'ACTIVE':index<38?'DRAFT':'ARCHIVED',
+      description:`Synthetic catalogue item ${index+1}. `+'Recyclable mailing envelope — synthetic specification. '.repeat(19)
+    });
+    p.variants.nodes=Array.from({length:index<88?2:1},()=>{
+      const v=product(++variantCount).variants.nodes[0];
+      v.requiresComponents=variantCount<=179;
+      if(variantCount<=7)v.selectedOptions=[{name:'Pack Size',value:'Pack of 1000'}];
+      return v;
+    });
+    return p;
+  });
+
+  // Model a replacement of the existing 112 products. The old catalogue has
+  // just one lightweight variant per product and shorter descriptions.
+  state.products=products.map(p=>{
+    const v=p.variants.nodes[0];
+    return {id:p.id,externalId:p.id,provider:'shopify',title:p.title,handle:p.handle,
+      status:p.status.toLowerCase(),productType:p.productType,description:p.description.slice(0,350),source:{accountId:shop,domain:DOMAIN},
+      variants:[{id:v.id,externalId:v.id,title:v.title,sku:v.sku,price:Number(v.price)}]};
+  });
+  state.syntheticPadding='';
+  state.syntheticPadding='x'.repeat(initialBytes-compactStateBytes(state));
+  assert.equal(compactStateBytes(state),initialBytes);
+
+  const suppliedComponents=new Map();
+  const f=await fixture(t,{state,providerFetch:(input,read)=>{
+    const start=(read-1)*10,end=start+10,more=end<products.length;
+    assert.equal(input.variables.after,start===0?null:'synthetic-page-'+(read-1));
+    return response(page(products.slice(start,end),more,more?'synthetic-page-'+read:null));
+  },componentFetch:payload=>{
+    for(const node of payload.data.nodes){
+      if(Number(node.id.split('/').at(-1))<=7)node.productVariantComponents.nodes=[];
+      suppliedComponents.set(node.id,node);
+    }
+    return response(payload);
+  }});
+
+  const result=await f.submit();
+  assert.equal(result.status,200,JSON.stringify(result.payload));
+  const saved=f.fake.states.get(ID);
+  const [receipt]=saved.shopifyCatalogueImports;
+  assert.equal(receipt.status,'imported');
+  assert.deepEqual([receipt.productCount,receipt.variantCount,receipt.bundleReviewCount],[112,200,7]);
+  assert.match(receipt.payloadDigest,/^[a-f0-9]{64}$/);
+  assert.equal(f.calls.filter(c=>c.method==='PATCH').length,2);
+  assert.equal(saved.syntheticPadding,state.syntheticPadding);
+  assert.deepEqual(saved.economics,state.economics);
+  assert.deepEqual(saved.connections,state.connections);
+
+  const restored=saved.products.map(restoreCatalogueProductSource);
+  for(const [index,p] of restored.entries()){
+    const original=products[index];
+    assert.deepEqual(p.raw,original);
+    for(const [offset,v] of p.variants.entries()){
+      const stored=saved.products[index].variants[offset];
+      assert.equal(Object.hasOwn(stored,'raw'),false);
+      assert.deepEqual(stored.catalogueEvidence,{components:v.catalogueEvidence.components});
+      assert.deepEqual(v.raw,original.variants.nodes[offset]);
+      assert.deepEqual(v.catalogueEvidence.raw,suppliedComponents.get(v.id));
+      if(v.catalogueEvidence.components.complete===false){
+        assert.deepEqual([v.inventory,v.available,v.stock.available],[null,null,null]);
+      }
+    }
+  }
+  const compactBytes=compactStateBytes(saved),legacyBytes=compactStateBytes({...saved,products:restored});
+  assert.ok(legacyBytes>=hardBytes,`legacy: ${legacyBytes}`);
+  assert.ok(compactBytes<hardBytes,`compact: ${compactBytes}`);
+  t.diagnostic(`Workspace JSON: legacy ${legacyBytes} bytes, compact ${compactBytes} bytes, ceiling ${hardBytes} bytes`);
+});
+
+test('damaged or contradictory stored source blocks import before reservation or source reads',async t=>{
+  const first=await fixture(t);
+  assert.equal((await first.submit()).status,200);
+  const saved=first.fake.states.get(ID);
+  for(const damage of [
+    p=>{p.raw.data='AAAA';},
+    p=>{p.raw.bytes=1;},
+    p=>{p.raw.schema='unsupported-version';},
+    p=>{p.variants[0].raw={sku:'contradictory'};},
+    p=>{p.variants[0].catalogueEvidence.raw={sku:'contradictory'};}
+  ]){
+    const state=structuredClone(saved);
+    damage(state.products[0]);
+    const f=await fixture(t,{state});
+    assert.equal((await f.submit()).payload.code,'SHOPIFY_CATALOGUE_SOURCE_INVALID');
+    assert.equal(f.reads.length,0);
+    assert.equal(writes(f).length,0);
+  }
+
+  const custom=structuredClone(saved);
+  const p=restoreCatalogueProductSource(custom.products[0]);
+  p.raw.variants.nodes[0].manualNote='local fixture value';
+  custom.products[0]=compactCatalogueProductSource(p);
+  assert.throws(()=>assertCatalogueSavedPreservation(custom),{code:'SHOPIFY_CATALOGUE_CUSTOM_VARIANT_FIELDS'});
 });

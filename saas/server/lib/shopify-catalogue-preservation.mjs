@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { flattenProducts } from './operations.mjs';
+import { restoreCatalogueProductSource } from './shopify-catalogue-source.mjs';
 
 const variantKeys = new Set('id externalId title sku price priceDecimal currency inventory available requiresComponents updatedAt selectedOptions stock source raw catalogueEvidence'.split(' '));
 const sourceKeys = new Set('system accountId domain apiVersion capturedAt currencySource objectType recordId'.split(' '));
@@ -66,7 +67,7 @@ function costBindings(state) {
 }
 export function assertCatalogueSavedPreservation(state) {
   costBindings(state);
-  for (const product of state.products || []) if (product.provider === 'shopify') for (const variant of product.variants || []) {
+  for (const product of state.products || []) if (product.provider === 'shopify') for (const variant of restoreCatalogueProductSource(product).variants || []) {
     // Unknown local fields are blocked, not guessed to be provider-owned and
     // discarded. Known source evidence is replaced only by a complete capture.
     keys(variant,variantKeys); keys(variant.source,sourceKeys); keys(variant.stock,stockKeys); keys(variant.raw,rawKeys);

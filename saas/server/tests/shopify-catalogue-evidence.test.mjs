@@ -1,3 +1,4 @@
+import { restoreCatalogueProductSource } from '../lib/shopify-catalogue-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -70,7 +71,7 @@ test('missing structured fields in old snapshots are not silently eligible',()=>
 });
 test('complete staged import persists source fields with same trusted connection/revision and no attestations',async t=>{
   const f=await fixture(t);const r=await f.submit();assert.equal(r.status,200);assert.equal(f.reads.length,2);
-  const saved=f.fake.states.get(ID),p=saved.products[0],v=p.variants[0],e=v.catalogueEvidence;
+  const saved=f.fake.states.get(ID),p=restoreCatalogueProductSource(saved.products[0]),v=p.variants[0],e=v.catalogueEvidence;
   assert.equal(e.connectionId,'synthetic-shopify');assert.equal(f.calls.filter(c=>c.method==='PATCH').at(-1).url.searchParams.get('state->>_revision'),'eq.'+e.revisionAtCapture);
   assert.match(e.revisionAtCapture,/^[0-9a-f-]{36}$/);assert.equal(e.workspaceId,ID);assert.equal(e.sourceAccountId,CATALOGUE_SHOP_ID);assert.equal(e.soldPackQuantity,25);
   assert.deepEqual(e.components,{complete:true,entries:[]});assert.equal(p.catalogueClassification.retailVerified,false);assert.equal(v.packQuantityEvidence,undefined);
@@ -86,7 +87,7 @@ test('selected-option object key order alone does not invalidate staged evidence
   const result=await f.submit();
   assert.equal(result.status,200);
   assert.equal(result.payload.run.status,'imported');
-  assert.equal(f.fake.states.get(ID).products[0].variants[0].catalogueEvidence.soldPackQuantity,25);
+  assert.equal(restoreCatalogueProductSource(f.fake.states.get(ID).products[0]).variants[0].catalogueEvidence.soldPackQuantity,25);
 });
 
 test('product-level bundle lookup is deduplicated and saves identity with unknown variant stock',async t=>{
@@ -108,7 +109,7 @@ test('product-level bundle lookup is deduplicated and saves identity with unknow
   assert.doesNotThrow(()=>assertCatalogueSavedPreservation(saved));
   assert.equal(parent.inventory,null);
   assert.equal(parent.stock.available,null);
-  for(const v of parent.variants){
+  for(const v of restoreCatalogueProductSource(parent).variants){
     assert.deepEqual(v.catalogueEvidence.components,{complete:false,entries:[],source:'shopify_product_bundle'});
     assert.deepEqual([v.inventory,v.available,v.stock.available],[null,null,null]);
     assert.equal(v.raw.inventoryQuantity,12);
@@ -144,7 +145,7 @@ test('seven Pack of 1000 variants with explicit empty component lists import wit
   const saved=f.fake.states.get(ID);
   assert.doesNotThrow(()=>assertCatalogueSavedPreservation(saved));
   for(const p of saved.products.slice(0,7)){
-    const [v]=p.variants;
+    const [v]=restoreCatalogueProductSource(p).variants;
     assert.deepEqual(v.catalogueEvidence.components,{complete:false,entries:[],source:'shopify_bundle_components_missing'});
     assert.equal(v.catalogueEvidence.soldPackQuantity,null);
     assert.equal(v.priceDecimal,'12.30');

@@ -1,3 +1,4 @@
+import { restoreCatalogueProductSource } from '../lib/shopify-catalogue-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -59,7 +60,7 @@ test('one complete import uses current source currency, preserves unrelated stat
   const f=await fixture(t); const before=structuredClone(f.fake.states.get(ID));
   const r=await f.submit(); assert.equal(r.status,200,JSON.stringify(r.payload)); assert.equal(r.payload.run.status,'imported');
   const saved=f.fake.states.get(ID), p=saved.products[0];
-  assert.equal(p.currency,'GBP'); assert.equal(p.variants[0].priceDecimal,'12.30'); assert.equal(p.variants[0].raw.price,'12.30');
+  assert.equal(p.currency,'GBP'); assert.equal(p.variants[0].priceDecimal,'12.30'); assert.equal(restoreCatalogueProductSource(p).variants[0].raw.price,'12.30');
   assert.equal(p.source.accountId,'gid://shopify/Shop/105939173710'); assert.equal(p.source.currencySource,'Shop.currencyCode');
   assert.equal(p.variants[0].stock.onHand,null); assert.equal(p.variants[0].stock.available,12); assert.equal(p.variants[0].stock.aggregateEligible,false);
   for(const key of ['users','connections','orders','economics','settings','automations','autopilot','agentOps']) assert.deepEqual(saved[key],before[key],key);
@@ -150,7 +151,7 @@ test('bundle, explicit component, archived and SKU hints remain distinct without
 test('valid unlisted products and null SKUs retain exact source evidence',async t=>{
   const p=product(1,{status:'UNLISTED'});p.variants.nodes[0].sku=null;
   const f=await fixture(t,{providerFetch:()=>response(page([p]))});assert.equal((await f.submit()).status,200);
-  const saved=f.fake.states.get(ID).products[0];assert.equal(saved.status,'unlisted');assert.equal(saved.variants[0].sku,null);assert.equal(saved.variants[0].raw.sku,null);
+  const saved=f.fake.states.get(ID).products[0];assert.equal(saved.status,'unlisted');assert.equal(saved.variants[0].sku,null);assert.equal(restoreCatalogueProductSource(saved).variants[0].raw.sku,null);
   assert.equal(saved.catalogueClassification.kind,'unclassified');
   assert.equal(deriveOperations(f.fake.states.get(ID)).productRows[0].sku,'','missing source SKU must not become an invented matching key');
 });
