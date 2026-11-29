@@ -76,14 +76,39 @@ test('complete staged import persists source fields with same trusted connection
   assert.deepEqual(saved.shopifyCatalogueImports[0].pages.map(p=>p.kind),['catalogue','components']);assert.equal(f.calls.filter(c=>c.method==='PATCH').length,2);
   assert.equal(saved.shopifyCatalogueImports[0].sourceRevision,e.revisionAtCapture);
 });
-for(const defect of ['first-wrong-shop','missing-option','missing-url','component-next','component-duplicate','component-wrong-shop','component-price-drift','component-missing-node','component-oversize','component-error'])test('staging '+defect+' preserves old catalogue and spent claim, with no retry',async t=>{
+test('selected-option object key order alone does not invalidate staged evidence',async t=>{
+  const f=await fixture(t,{componentFetch:payload=>{
+    payload.data.nodes[0].selectedOptions=payload.data.nodes[0].selectedOptions.map(({name,value})=>({value,name}));
+    return response(payload);
+  }});
+  const result=await f.submit();
+  assert.equal(result.status,200);
+  assert.equal(result.payload.run.status,'imported');
+  assert.equal(f.fake.states.get(ID).products[0].variants[0].catalogueEvidence.soldPackQuantity,25);
+});
+for(const [defect,reason] of [
+  ['first-wrong-shop'], ['missing-option','selected_options_collection_invalid'], ['missing-url','online_store_url_missing'],
+  ['component-next','component_pagination_incomplete'], ['component-duplicate','component_batch_count_mismatch'],
+  ['component-wrong-shop','component_batch_shop_mismatch'], ['component-price-drift','evidence_price_changed'],
+  ['component-missing-node','component_batch_count_mismatch'], ['component-oversize'], ['component-error']
+])test('staging '+defect+' preserves old catalogue and spent claim, with no retry',async t=>{
   const f=await fixture(t,{providerFetch:()=>{const p=page();if(defect==='first-wrong-shop')p.data.shop.id='gid://shopify/Shop/999';if(defect==='missing-option')delete p.data.products.nodes[0].variants.nodes[0].selectedOptions;if(defect==='missing-url')delete p.data.products.nodes[0].onlineStoreUrl;return response(p);},componentFetch:p=>{
     if(defect==='component-next')p.data.nodes[0].productVariantComponents.pageInfo.hasNextPage=true;
     if(defect==='component-duplicate')p.data.nodes.push(p.data.nodes[0]);if(defect==='component-wrong-shop')p.data.shop={...p.data.shop,id:'gid://shopify/Shop/999'};
-    if(defect==='component-price-drift')p.data.nodes[0].price='999';if(defect==='component-missing-node')p.data.nodes=[];
+    if(defect==='component-price-drift')p.data.nodes[0].price='synthetic-private-provider-value';if(defect==='component-missing-node')p.data.nodes=[];
     if(defect==='component-oversize')p.padding='X'.repeat(CATALOGUE_LIMITS.pageBytes);if(defect==='component-error')throw Error('synthetic unavailable');return response(p);
   }});
-  assert.notEqual((await f.submit()).status,200);const saved=f.fake.states.get(ID);assert.deepEqual(saved.products,[]);assert.equal(saved.shopifyCatalogueImports[0].status,'reserved');assert.equal(f.calls.filter(c=>c.method==='PATCH').length,1);
+  const result=await f.submit();
+  assert.notEqual(result.status,200);
+  const requestError=console.error.mock.calls.map(call=>JSON.parse(call.arguments[0])).find(entry=>entry.event==='request_error');
+  assert.equal(requestError.catalogueEvidenceReason,reason);
+  if(reason){
+    assert.equal(result.status,502);
+    assert.deepEqual(result.payload,{error:'Internal server error',code:'SHOPIFY_CATALOGUE_EVIDENCE_INVALID'});
+    assert.deepEqual(Object.keys(requestError).sort(),['catalogueEvidenceReason','code','event','method','path','requestId','status']);
+    assert.doesNotMatch(JSON.stringify(requestError),/synthetic-private-provider-value/);
+  }
+  const saved=f.fake.states.get(ID);assert.deepEqual(saved.products,[]);assert.equal(saved.shopifyCatalogueImports[0].status,'reserved');assert.equal(f.calls.filter(c=>c.method==='PATCH').length,1);
   const count=f.reads.length;await f.submit();assert.equal(f.reads.length,count);
 });
 test('component responses consume original 20-page budget; insufficient capacity fails before extra request',async t=>{

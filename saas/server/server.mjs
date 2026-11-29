@@ -61,6 +61,7 @@ import { quietCommercePreview } from './lib/quiet-commerce-preview.mjs';
 import { assertQuietOwnerWorkspace, quietOwnerWorkspaceAvailable } from './lib/quiet-owner-workspace.mjs';
 import { OWNER_PRODUCT_READINESS_PATH } from './lib/owner-product-readiness.mjs';
 import { CATALOGUE_PATH, createCatalogueImporter, catalogueStatus } from './lib/shopify-catalogue-import.mjs';
+import { catalogueEvidenceRejectionReason } from './lib/shopify-catalogue-evidence.mjs';
 import { SHOPIFY_DIAGNOSTIC_PATH, shopifyCredentialDiagnostic } from './lib/shopify-credential-metadata.mjs';
 import { SHOPIFY_TOKEN_PATH, createShopifyTokenExchange } from './lib/shopify-token-exchange.mjs';
 import {createShopifyRuntimeRenewal,runtimeRenewalAction,readRuntimeRenewalBody,SHOPIFY_RUNTIME_RENEWAL_PATH} from './lib/shopify-renewal-runtime.mjs';
@@ -3212,7 +3213,12 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const safe = sanitizeError(error);
       const rawPath = String(req.url || '').split('?')[0];
       const path = rawPath.startsWith('/api/meta-publication-assets/') ? '/api/meta-publication-assets/[redacted]' : rawPath.slice(0, 200);
-      console.error(JSON.stringify({ event: 'request_error', requestId, method: req.method, path, status: safe.status, code: safe.code }));
+      const log = { event: 'request_error', requestId, method: req.method, path, status: safe.status, code: safe.code };
+      if (rawPath === CATALOGUE_PATH && req.method === 'POST') {
+        const reason = catalogueEvidenceRejectionReason(error);
+        if (reason) log.catalogueEvidenceReason = reason;
+      }
+      console.error(JSON.stringify(log));
       if (!res.headersSent) send(res, safe.status, { error: safe.code === 'GOVERNED_RECORDS_PAUSED' ? GOVERNED_RECORDS_PAUSED_MESSAGE
         : safe.code === 'COST_SOURCE_REVIEW_PAUSED' ? COST_SOURCE_REVIEW_PAUSED_MESSAGE
           : safe.code === 'COST_SOURCE_SAVE_UNCONFIRMED' ? 'The save could not be confirmed. Check this exact request in saved source history before trying again.' : safe.publicMessage, code: safe.code });

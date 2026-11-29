@@ -44,12 +44,15 @@ try{
    const record=f.fake.states.get(ID).shopifyCatalogueImports[0];check(record.status==='imported','durable completion');
   }finally{await context.close();await f.close();}
  }
- for(const scenario of ['disabled','expired','uncertain']){
+ for(const scenario of ['disabled','expired','uncertain','evidence-invalid']){
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
   const env={NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`};
   if(scenario==='disabled')env.RUNVARA_QUIET_SHOPIFY_CATALOGUE='disabled/v1';
   if(scenario==='expired')env.RUNVARA_SHOPIFY_CATALOGUE_EXPIRES_AT='2020-01-01T00:00:00.000Z';
-  const f=await fixture(null,{port,env,providerFetch:()=>{throw Error('Synthetic unknown source outcome');}});
+  const f=await fixture(null,{port,env,providerFetch:()=>{
+    if(scenario!=='evidence-invalid')throw Error('Synthetic unknown source outcome');
+    return response(dataPage([product(1,{onlineStoreUrl:'https://private-shopify-payload.invalid/'})]));
+  }});
   const context=await browser.newContext({viewport:{width:1200,height:900}});await context.addCookies([{name:'packsmart_session',value:f.token,url:f.base,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage();page.on('pageerror',e=>failures.push(e.message));
   await page.route('**/*',r=>{const q=r.request(),u=new URL(q.url());if(u.origin!==f.base){external++;return r.abort();}events.push({method:q.method(),path:u.pathname});return r.continue();});
@@ -63,6 +66,18 @@ try{
     check((await page.locator('#catalogue-import-panel').innerText()).includes('reserved'),'durable unresolved status shown');
     await context.clearCookies();await context.addCookies([{name:'packsmart_session',value:f.token,url:f.base,httpOnly:true,sameSite:'Strict'}]);await page.reload({waitUntil:'networkidle'});
     await page.locator('#main-nav [data-view="channels"]').click();check(await page.locator('#catalogue-import-start').isDisabled(),'session reentry keeps consumed logical request disabled');check(f.reads.length===1,'unknown outcome not replayed');
+   }
+   if(scenario==='evidence-invalid'){
+    await page.locator('#catalogue-import-start').click();
+    await page.getByText('Runvara could not verify the Shopify catalogue evidence.',{exact:false}).waitFor();
+    check(await page.locator('#catalogue-import-start').isDisabled(),'evidence refusal cannot be resubmitted');
+    const message=await page.locator('#catalogue-import-panel').innerText();
+    check(message.includes('The existing catalogue is still in place.'),'owner sees what happened to the catalogue');
+    check(!message.includes('private-shopify-payload')&&!message.includes('online_store_url_outside_policy'),'provider data and diagnostics are absent from the browser');
+    await page.locator('#catalogue-import-status').click();
+    await page.getByText('Status checked. This did not repeat the import.',{exact:true}).waitFor();
+    check((await page.locator('#catalogue-import-panel').innerText()).includes('reserved'),'evidence refusal remains reconcilable');
+    check(f.reads.length===1,'status check does not repeat provider work');
    }
   }finally{await context.close();await f.close();}
  }
@@ -90,5 +105,5 @@ try{
  }
  assert.deepEqual(failures,[]);check(external===0,'no external browser traffic');
  check(events.filter(e=>e.method==='POST').every(e=>e.path===CATALOGUE_PATH),'no migration, broad sync or unrelated browser mutation');
- const result={checks,failures,external,syntheticOnly:true,providerRequests:5,browserPosts:events.filter(e=>e.method==='POST')};await fs.writeFile(path.join(folder,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ const result={checks,failures,external,syntheticOnly:true,providerRequests:6,browserPosts:events.filter(e=>e.method==='POST')};await fs.writeFile(path.join(folder,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }finally{await browser.close();}

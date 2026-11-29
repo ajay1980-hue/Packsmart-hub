@@ -8,7 +8,7 @@ import { inspectShopifyCataloguePage } from './shopify-catalogue-read.mjs';
 import { addAudit } from './events.mjs';
 import { decryptCredentials } from './security.mjs';
 import { classifyShopifyCredential } from './shopify-credential-metadata.mjs';
-import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY, CATALOGUE_EVIDENCE_LIMITS, inspectCatalogueSourceFields, captureCatalogueVariantEvidence, validateCatalogueEvidenceContext } from './shopify-catalogue-evidence.mjs';
+import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY, CATALOGUE_EVIDENCE_LIMITS, inspectCatalogueSourceFields, captureCatalogueVariantEvidence, validateCatalogueEvidenceContext, catalogueEvidenceError, catalogueEvidenceRejectionReason } from './shopify-catalogue-evidence.mjs';
 
 export const CATALOGUE_PATH = '/api/owner/shopify-catalogue';
 export const CATALOGUE_LIMITS = Object.freeze({pages:20,productsPerPage:10,variantsPerProduct:50,products:200,variants:1000,pageBytes:524288,totalBytes:2097152,windowMs:600000});
@@ -136,12 +136,17 @@ export async function readBoundedCatalogue({config,fetchImpl,assertCurrent,conte
         const part=await boundedJson(reply);totalBytes+=part.size;
         if(totalBytes>CATALOGUE_LIMITS.totalBytes)throw catalogueError('RESPONSE_LIMIT',502);
         const d=part.payload.data,rows=d?.nodes;
-        if(!isDeepStrictEqual(d?.shop,shop)||!Array.isArray(rows)||rows.length!==ids.length)throw catalogueError('EVIDENCE_INVALID',502);
+        if(!isDeepStrictEqual(d?.shop,shop))throw catalogueEvidenceError('component_batch_shop_mismatch');
+        if(!Array.isArray(rows)||rows.length!==ids.length)throw catalogueEvidenceError('component_batch_count_mismatch');
         const capturedAt=new Date().toISOString(),byId=new Map();
-        for(const row of rows){if(!row||!ids.includes(row.id)||byId.has(row.id))throw catalogueError('EVIDENCE_INVALID',502);byId.set(row.id,row);}
+        for(const row of rows){
+          if(!row||!ids.includes(row.id))throw catalogueEvidenceError('component_batch_variant_invalid');
+          if(byId.has(row.id))throw catalogueEvidenceError('component_batch_variant_duplicate');
+          byId.set(row.id,row);
+        }
         for(const {product,variant} of selected){
           const evidence=captureCatalogueVariantEvidence(product,variant,byId.get(variant.id),{context,shop,capturedAt});
-          for(const entry of evidence.components.entries){if(relationIds.has(entry.relationId))throw catalogueError('EVIDENCE_INVALID',502);relationIds.add(entry.relationId);}
+          for(const entry of evidence.components.entries){if(relationIds.has(entry.relationId))throw catalogueEvidenceError('component_relation_shared_across_variants');relationIds.add(entry.relationId);}
           variant.catalogueEvidence=evidence;
         }
         pages.push({kind:'components',capturedAt,sha256:digest(d),bytes:part.size,variants:rows.length});
@@ -242,6 +247,7 @@ export function createCatalogueImporter({store,integrations,env,policy,fetchImpl
     let stage;
     try { stage=await readBoundedCatalogue({config,fetchImpl,assertCurrent:fresh,context:{workspaceId:WORKSPACE,connectionId:binding.connectionId,revision:reservationRevision}}); current=await fresh(); }
     catch(error) { // The durable reservation remains spent. No retry or failure-write loop.
+      if(catalogueEvidenceRejectionReason(error))throw error;
       throw catalogueError(error.code?.replace(/^SHOPIFY_CATALOGUE_/, '') || 'READ_FAILED',error.status || 502);
     }
     const next=structuredClone(current), incoming=new Map(stage.products.map(p=>[p.id,p]));

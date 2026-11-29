@@ -247,7 +247,11 @@
         catalogueBusy=true;catalogueMessage='Import requested. Do not repeat it.';mountCatalogueImport();
         try { const result=await request(cataloguePath,{method:'POST',body:JSON.stringify(body),catalogueSubmission:true,isCurrent:current});
           if(current()){state.data.catalogueImport=result;catalogueMessage=result.run?.status==='imported'?'Catalogue saved. Reload dashboard to view the current rows.':'Request recorded. Check its status before any new action.';}
-        } catch(error){if(current())catalogueMessage='Outcome needs reconciliation: '+error.message+' Use Check catalogue request; do not repeat the import.';}
+        } catch(error){
+          if(current())catalogueMessage=error.code==='SHOPIFY_CATALOGUE_EVIDENCE_INVALID'
+            ? 'Runvara could not verify the Shopify catalogue evidence. The existing catalogue is still in place. Use Check catalogue request to confirm the status. Do not repeat the import.'
+            : 'Outcome needs reconciliation: '+error.message+' Use Check catalogue request; do not repeat the import.';
+        }
         finally{catalogueBusy=false;if(current())mountCatalogueImport();}
       });
       status.addEventListener('click',async()=>{
