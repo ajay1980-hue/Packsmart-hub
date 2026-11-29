@@ -290,7 +290,7 @@
       const group=node('details','');group.append(node('summary',status+' source records ('+rows.length+') — retail eligibility not verified'));
       for(const p of rows){const kind=p.catalogueClassification?.kind || 'unclassified';
         group.append(node('p',p.title+' — '+kind+(p.catalogueClassification?.basis==='sku_hint_unverified'?' (SKU hint only)':'')+(p.catalogueObserved===false?' — absent from latest capture; retained history':'')));
-        for(const v of p.variants || [])group.append(node('p',(v.sku || v.id)+' | '+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id));
+        for(const v of p.variants || [])group.append(node('p',(v.sku || v.id)+' | '+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id+(v.catalogueEvidence?.components?.source==='shopify_product_bundle'?' | Bundle variant mapping unverified':'')));
       }root.append(group);
     }
   }

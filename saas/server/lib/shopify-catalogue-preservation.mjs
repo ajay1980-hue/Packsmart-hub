@@ -14,7 +14,7 @@ const scalars = names => Object.fromEntries(names.split(' ').map(name=>[name,nul
 const options = [scalars('name value')];
 const rawSchema = {...scalars([...rawKeys].filter(key=>key!=='selectedOptions').join(' ')),selectedOptions:options};
 const evidenceSchema = {...scalars('schema workspaceId connectionId revisionAtCapture sourceAccountId sourceDomain productId variantId capturedAt productUpdatedAt variantUpdatedAt priceDecimal currency soldPackQuantity packOptionStatus quantityBasis onlineStorePublicationObserved retailPolicyStatus componentRolePolicyStatus'),
-  selectedOptions:options,packOption:scalars('name value'),components:{complete:null,entries:[scalars('relationId componentVariantId consumedQuantity')]},
+  selectedOptions:options,packOption:scalars('name value'),components:{complete:null,entries:[scalars('relationId componentVariantId consumedQuantity')],source:null},
   raw:{...rawSchema,product:scalars('id status onlineStoreUrl updatedAt'),productVariantComponents:{pageInfo:scalars('hasNextPage hasPreviousPage'),nodes:[{...scalars('id quantity'),productVariant:{id:null}}]}}};
 function sourceShape(value,schema) {
   if(value===undefined || value===null)return;

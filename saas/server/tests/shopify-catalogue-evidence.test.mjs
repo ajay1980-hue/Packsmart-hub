@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {fixture,product,page,response,componentNode,ID} from './shopify-catalogue-import-fixture.mjs';
 import {CATALOGUE_QUERY,CATALOGUE_LIMITS,readBoundedCatalogue} from '../lib/shopify-catalogue-import.mjs';
-import {CATALOGUE_SHOP_ID,CATALOGUE_COMPONENT_QUERY,CATALOGUE_EVIDENCE_LIMITS,captureSelectedOptions,captureCatalogueVariantEvidence,inspectCatalogueSourceFields} from '../lib/shopify-catalogue-evidence.mjs';
+import {CATALOGUE_SHOP_ID,CATALOGUE_COMPONENT_QUERY,CATALOGUE_PRODUCT_BUNDLE_QUERY,CATALOGUE_EVIDENCE_LIMITS,captureSelectedOptions,captureCatalogueVariantEvidence,inspectCatalogueSourceFields} from '../lib/shopify-catalogue-evidence.mjs';
+import {assertCatalogueSavedPreservation} from '../lib/shopify-catalogue-preservation.mjs';
+import {deriveOperations} from '../lib/operations.mjs';
 const at='2026-11-02T12:00:00.000Z',now=Date.parse(at),ctx={workspaceId:ID,connectionId:'synthetic-connection',revision:'11111111-1111-4111-8111-111111111111'};
 const shop={id:CATALOGUE_SHOP_ID,myshopifyDomain:'wavtzm-vy.myshopify.com',currencyCode:'GBP'};
 function pure(){
@@ -85,6 +87,84 @@ test('selected-option object key order alone does not invalidate staged evidence
   assert.equal(result.status,200);
   assert.equal(result.payload.run.status,'imported');
   assert.equal(f.fake.states.get(ID).products[0].variants[0].catalogueEvidence.soldPackQuantity,25);
+});
+
+test('product-level bundle lookup is deduplicated and saves identity with unknown variant stock',async t=>{
+  const bundle=product(1),native=product(2);
+  bundle.variants.nodes.push(product(3).variants.nodes[0]);
+  for(const v of [...bundle.variants.nodes,...native.variants.nodes])v.requiresComponents=true;
+  const f=await fixture(t,{providerFetch:()=>response(page([bundle,native])),componentFetch:payload=>{
+    for(const node of payload.data.nodes.filter(node=>node.product.id===bundle.id))node.productVariantComponents.nodes=[];
+    return response(payload);
+  },productBundleFetch:payload=>{
+    payload.data.nodes[0].bundleComponents.nodes=[{componentProduct:{id:'gid://shopify/Product/999'}}];
+    return response(payload);
+  }});
+  const result=await f.submit();
+  assert.equal(result.status,200);
+  assert.deepEqual(f.reads.map(row=>row.query),[CATALOGUE_QUERY,CATALOGUE_COMPONENT_QUERY,CATALOGUE_PRODUCT_BUNDLE_QUERY]);
+  assert.deepEqual(f.reads.at(-1).variables.ids,[bundle.id]);
+  const saved=f.fake.states.get(ID),[parent,complete]=saved.products;
+  assert.doesNotThrow(()=>assertCatalogueSavedPreservation(saved));
+  assert.equal(parent.inventory,null);
+  assert.equal(parent.stock.available,null);
+  for(const v of parent.variants){
+    assert.deepEqual(v.catalogueEvidence.components,{complete:false,entries:[],source:'shopify_product_bundle'});
+    assert.deepEqual([v.inventory,v.available,v.stock.available],[null,null,null]);
+    assert.equal(v.raw.inventoryQuantity,12);
+  }
+  assert.equal(complete.variants[0].catalogueEvidence.components.complete,true);
+  assert.equal(complete.variants[0].stock.available,12);
+  const rows=deriveOperations(saved).productRows.filter(row=>row.productId===bundle.id);
+  assert.ok(rows.every(row=>row.available===null&&row.inventory===null&&row.margin===null));
+  const [receipt]=saved.shopifyCatalogueImports;
+  assert.equal(receipt.status,'imported');
+  assert.deepEqual(receipt.pages.map(x=>x.kind),['catalogue','components','product_bundles']);
+  assert.equal(receipt.variantCount,3);
+});
+
+for(const [defect,reason] of [
+  ['empty','product_and_variant_components_missing'],['truncated','product_bundle_response_incomplete'],
+  ['parent-changed','product_bundle_parent_mismatch'],['wrong-shop','product_bundle_batch_shop_mismatch'],
+  ['foreign-parent','product_bundle_batch_parent_invalid'],['self-component','product_bundle_component_invalid']
+])test('product-level lookup refuses '+defect+' without replacing saved rows or replaying',async t=>{
+  const bundle=product();bundle.variants.nodes[0].requiresComponents=true;
+  const f=await fixture(t,{providerFetch:()=>response(page([bundle])),componentFetch:payload=>{
+    payload.data.nodes[0].productVariantComponents.nodes=[];
+    return response(payload);
+  },productBundleFetch:payload=>{
+    const parent=payload.data.nodes[0];
+    if(defect!=='empty')parent.bundleComponents.nodes=[{componentProduct:{id:'gid://shopify/Product/999'}}];
+    if(defect==='truncated')parent.bundleComponents.pageInfo.hasNextPage=true;
+    if(defect==='parent-changed')parent.updatedAt='2026-11-01T12:01:00.000Z';
+    if(defect==='wrong-shop')payload.data.shop={...payload.data.shop,id:'gid://shopify/Shop/999'};
+    if(defect==='foreign-parent')parent.id='gid://shopify/Product/999';
+    if(defect==='self-component')parent.bundleComponents.nodes[0].componentProduct.id=parent.id;
+    return response(payload);
+  }});
+  const result=await f.submit();
+  assert.deepEqual(result.payload,{error:'Internal server error',code:'SHOPIFY_CATALOGUE_EVIDENCE_INVALID'});
+  const logged=console.error.mock.calls.map(call=>JSON.parse(call.arguments[0])).find(entry=>entry.event==='request_error');
+  assert.equal(logged.catalogueEvidenceReason,reason);
+  const saved=f.fake.states.get(ID);
+  assert.deepEqual(saved.products,[]);
+  assert.equal(saved.shopifyCatalogueImports[0].status,'reserved');
+  assert.equal((await f.submit()).payload.run.status,'reserved');
+  assert.equal(f.reads.length,3);
+});
+
+test('product-level fallback cannot exceed the original response-count budget',async t=>{
+  const f=await fixture(t,{providerFetch:(_,n)=>{
+    const raw=product(n);raw.variants.nodes[0].requiresComponents=true;
+    return response(page([raw],n<19,n<19?'page'+n:null));
+  },componentFetch:payload=>{
+    for(const variant of payload.data.nodes)variant.productVariantComponents.nodes=[];
+    return response(payload);
+  }});
+  assert.equal((await f.submit()).payload.code,'SHOPIFY_CATALOGUE_COVERAGE_LIMIT');
+  assert.equal(f.reads.length,20);
+  assert.ok(f.reads.every(row=>row.query!==CATALOGUE_PRODUCT_BUNDLE_QUERY));
+  assert.deepEqual(f.fake.states.get(ID).products,[]);
 });
 for(const [defect,reason] of [
   ['first-wrong-shop'], ['missing-option','selected_options_collection_invalid'], ['missing-url','online_store_url_missing'],
