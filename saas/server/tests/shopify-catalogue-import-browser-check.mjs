@@ -13,7 +13,14 @@ try{
  for(const width of [390,1200]){
   const component=product(2,{productType:'Component'}),archived=product(3,{status:'ARCHIVED'}),bundle=product(4);bundle.variants.nodes[0].requiresComponents=true;
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
-  const f=await fixture(null,{port,env:{NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`},providerFetch:()=>response(dataPage([product(1),component,archived,bundle]))});
+  const f=await fixture(null,{port,env:{NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`},
+   providerFetch:()=>response(dataPage([product(1),component,archived,bundle])),componentFetch:payload=>{
+    payload.data.nodes.find(row=>row.product.id===bundle.id).productVariantComponents.nodes=[];
+    return response(payload);
+   },productBundleFetch:payload=>{
+    payload.data.nodes[0].bundleComponents.nodes=[{componentProduct:{id:component.id}}];
+    return response(payload);
+   }});
   const context=await browser.newContext({viewport:{width,height:900}});
   await context.addCookies([{name:'packsmart_session',value:f.token,url:f.base,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage();page.on('pageerror',e=>failures.push(e.message));
@@ -25,15 +32,16 @@ try{
    check(await page.locator('#sync-all-channels').isDisabled(),'broad sync blocked');check(await page.locator('#sync-shopify').isDisabled(),'legacy Shopify sync blocked');
    check(f.reads.length===0,'opening dashboard does not read provider');
    await page.locator('#catalogue-import-start').click();await page.getByText('Catalogue saved. Reload dashboard to view the current rows.',{exact:true}).waitFor();
-   check(await page.locator('#catalogue-import-start').isDisabled(),'no repeat button after completion');check(f.reads.length===2,'one catalogue page and one component batch');
+   check(await page.locator('#catalogue-import-start').isDisabled(),'no repeat button after completion');check(f.reads.length===3,'one catalogue page, one variant batch and one parent lookup');
    await page.locator('#catalogue-import-status').click();await page.getByText('Status checked. This did not repeat the import.',{exact:true}).waitFor();
-   check(f.reads.length===2,'status read does not invoke provider');
+   check(f.reads.length===3,'status read does not invoke provider');
    await page.reload({waitUntil:'networkidle'});await page.locator('#app-shell').waitFor({state:'visible'});
    if(width<900)await page.locator('#mobile-menu').click();await page.locator('#main-nav [data-view="channels"]').click();
    check(await page.locator('#catalogue-import-start').isDisabled(),'reload retains logical request outcome');
    await page.locator('#catalogue-import-panel summary').filter({hasText:'active source records'}).click();
    const text=await page.locator('#catalogue-import-panel').innerText();
    check(text.includes('12.30 GBP'),'original decimal plus source currency');check(text.includes('component')&&text.includes('bundle'),'component and bundle classifications visible');
+   check(await page.locator('#catalogue-import-panel').getByText(/TEST-4 .*sellable: Unknown.*Bundle variant mapping unverified/).isVisible(),'unmapped bundle has no verified sellable stock');
    check(text.includes('archived source records (1)'),'archived separated');check(text.includes('retail eligibility not verified'),'no retail assumption');
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'responsive layout');
    await page.screenshot({path:path.join(folder,`catalogue-${width}.png`),fullPage:false});
@@ -105,5 +113,5 @@ try{
  }
  assert.deepEqual(failures,[]);check(external===0,'no external browser traffic');
  check(events.filter(e=>e.method==='POST').every(e=>e.path===CATALOGUE_PATH),'no migration, broad sync or unrelated browser mutation');
- const result={checks,failures,external,syntheticOnly:true,providerRequests:6,browserPosts:events.filter(e=>e.method==='POST')};await fs.writeFile(path.join(folder,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ const result={checks,failures,external,syntheticOnly:true,providerRequests:8,browserPosts:events.filter(e=>e.method==='POST')};await fs.writeFile(path.join(folder,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }finally{await browser.close();}

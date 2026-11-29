@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ownerState, maintenanceFixture, SECRET } from './maintenance-login-fixture.mjs';
 import { encryptCredentials, createSessionToken, verifySessionToken } from '../lib/security.mjs';
 import { CATALOGUE_PATH, CATALOGUE_QUERY } from '../lib/shopify-catalogue-import.mjs';
-import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY } from '../lib/shopify-catalogue-evidence.mjs';
+import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY, CATALOGUE_PRODUCT_BUNDLE_QUERY } from '../lib/shopify-catalogue-evidence.mjs';
 export const ID='packsmart-solutions', DOMAIN='wavtzm-vy.myshopify.com';
 export function product(id=1,changes={}) {
   return {id:`gid://shopify/Product/${id}`,title:'Synthetic envelope',handle:'test-'+id,status:'ACTIVE',productType:'Packaging',description:'Synthetic only',updatedAt:'2026-11-01T12:00:00.000Z',onlineStoreUrl:`https://packsmartsolutions.com/products/test-${id}`,totalInventory:12,
@@ -20,16 +20,25 @@ export function catalogueState() {
 export function catalogueEnv(overrides={}) { return {RUNVARA_QUIET_OWNER_WORKSPACE:'enabled/v1',RUNVARA_QUIET_SHOPIFY_CATALOGUE:'enabled/v1',RUNVARA_SHOPIFY_CATALOGUE_REQUEST_ID:randomUUID(),RUNVARA_SHOPIFY_CATALOGUE_EXPIRES_AT:new Date(Date.now()+300000).toISOString(),...overrides}; }
 export async function fixture(t,options={}) {
   t?.mock.method(console,'error',()=>{});
-  const env=catalogueEnv(options.env), state=options.state || catalogueState(), reads=[],sources=new Map();let shop,catalogueReads=0;
+  const env=catalogueEnv(options.env), state=options.state || catalogueState(), reads=[],sources=new Map(),parents=new Map();let shop,catalogueReads=0;
   const f=await maintenanceFixture({...options,states:[state,ownerState('beta')],env,providerFetch:async(url,settings)=>{
     assert.equal(url,`https://${DOMAIN}/admin/api/2026-07/graphql.json`); assert.equal(settings.method,'POST'); assert.equal(settings.redirect,'error');
     assert.equal(settings.headers['X-Shopify-Access-Token'],'synthetic-token-only');
-    const input=JSON.parse(settings.body); assert.ok([CATALOGUE_QUERY,CATALOGUE_COMPONENT_QUERY].includes(input.query)); assert.doesNotMatch(input.query,/\b(orders|customers|mutation)\b/);
+    const input=JSON.parse(settings.body); assert.ok([CATALOGUE_QUERY,CATALOGUE_COMPONENT_QUERY,CATALOGUE_PRODUCT_BUNDLE_QUERY].includes(input.query)); assert.doesNotMatch(input.query,/\b(orders|customers|mutation)\b/);
     reads.push(input);
     if(input.query===CATALOGUE_QUERY){
       const result=await (options.providerFetch?options.providerFetch(input,++catalogueReads):response());
       const d=await result.clone().json();shop=d.data?.shop;
-      for(const p of d.data?.products?.nodes||[])for(const v of p.variants?.nodes||[])sources.set(v.id,{p,v});return result;
+      for(const p of d.data?.products?.nodes||[]){
+        parents.set(p.id,p);
+        for(const v of p.variants?.nodes||[])sources.set(v.id,{p,v});
+      }
+      return result;
+    }
+    if(input.query===CATALOGUE_PRODUCT_BUNDLE_QUERY){
+      const payload={data:{shop,nodes:input.variables.ids.map(id=>({id,updatedAt:parents.get(id).updatedAt,
+        bundleComponents:{pageInfo:{hasNextPage:false,hasPreviousPage:false},nodes:[]}}))}};
+      return options.productBundleFetch?options.productBundleFetch(payload,input,reads.length):response(payload);
     }
     const payload={data:{shop,nodes:input.variables.ids.map(id=>{const {p,v}=sources.get(id);return componentNode(p,v);})}};
     return options.componentFetch?options.componentFetch(payload,input,reads.length):response(payload);

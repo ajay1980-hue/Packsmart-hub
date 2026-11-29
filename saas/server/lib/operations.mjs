@@ -88,7 +88,7 @@ export function flattenProducts(products = []) {
     title: variant.title || 'Default',
     price: hasCataloguePrice(variant.price) ? amount(variant.price) : null,
     inventory: variant.inventory === null || variant.inventory === undefined ? null : amount(variant.inventory),
-    available: variant.available !== false,
+    available: variant.catalogueEvidence?.components?.source === 'shopify_product_bundle' ? null : variant.available !== false,
     image: variant.image || product.image || null
   })));
 }

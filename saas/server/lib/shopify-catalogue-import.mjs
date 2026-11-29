@@ -8,7 +8,7 @@ import { inspectShopifyCataloguePage } from './shopify-catalogue-read.mjs';
 import { addAudit } from './events.mjs';
 import { decryptCredentials } from './security.mjs';
 import { classifyShopifyCredential } from './shopify-credential-metadata.mjs';
-import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY, CATALOGUE_EVIDENCE_LIMITS, inspectCatalogueSourceFields, captureCatalogueVariantEvidence, validateCatalogueEvidenceContext, catalogueEvidenceError, catalogueEvidenceRejectionReason } from './shopify-catalogue-evidence.mjs';
+import { CATALOGUE_SHOP_ID, CATALOGUE_COMPONENT_QUERY, CATALOGUE_PRODUCT_BUNDLE_QUERY, CATALOGUE_EVIDENCE_LIMITS, inspectCatalogueSourceFields, captureCatalogueVariantEvidence, validateCatalogueEvidenceContext, catalogueEvidenceError, catalogueEvidenceRejectionReason } from './shopify-catalogue-evidence.mjs';
 
 export const CATALOGUE_PATH = '/api/owner/shopify-catalogue';
 export const CATALOGUE_LIMITS = Object.freeze({pages:20,productsPerPage:10,variantsPerProduct:50,products:200,variants:1000,pageBytes:524288,totalBytes:2097152,windowMs:600000});
@@ -102,13 +102,17 @@ export async function readBoundedCatalogue({config,fetchImpl,assertCurrent,conte
   validateCatalogueEvidenceContext(context,new Date().toISOString());
   const products=[], pages=[], seenProductIds=new Set(),seenVariantIds=new Set(),seenCursors=new Set();
   let after=null,shop=null,totalBytes=0;
-  for(let page=0;page<CATALOGUE_LIMITS.pages;page++) {
-    await assertCurrent();
+  async function fetchPage(query,variables){
     const response=await fetchImpl(`https://${DOMAIN}/admin/api/${VERSION}/graphql.json`,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json','X-Shopify-Access-Token':config.accessToken},
-      body:JSON.stringify({query:CATALOGUE_QUERY,variables:{first:CATALOGUE_LIMITS.productsPerPage,after}}),signal:AbortSignal.timeout(20000)});
-    const {payload,size}=await boundedJson(response); totalBytes+=size;
+      body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(20000)});
+    const part=await boundedJson(response);totalBytes+=part.size;
     if(totalBytes>CATALOGUE_LIMITS.totalBytes) throw catalogueError('RESPONSE_LIMIT',502);
+    return part;
+  }
+  for(let page=0;page<CATALOGUE_LIMITS.pages;page++) {
+    await assertCurrent();
+    const {payload,size}=await fetchPage(CATALOGUE_QUERY,{first:CATALOGUE_LIMITS.productsPerPage,after});
     const data=payload.data, current=data?.shop;
     if(!current || current.id!==CATALOGUE_SHOP_ID || current.myshopifyDomain!==DOMAIN || !/^[A-Z]{3}$/.test(current.currencyCode)
       || shop && !isDeepStrictEqual(current,shop)) throw catalogueError('ACCOUNT_OR_CURRENCY_CHANGED',502);
@@ -127,14 +131,10 @@ export async function readBoundedCatalogue({config,fetchImpl,assertCurrent,conte
       // Component batches share the EXISTING 20-response/2MiB budget. No
       // continuation/retry or partial completeness claim on nested truncation.
       if(pages.length+Math.ceil(pairs.length/batch)>CATALOGUE_LIMITS.pages)throw catalogueError('COVERAGE_LIMIT',502);
-      const relationIds=new Set();
+      const relationIds=new Set(),pendingBundles=new Map();
       for(let start=0;start<pairs.length;start+=batch){
         await assertCurrent();const selected=pairs.slice(start,start+batch),ids=selected.map(x=>x.variant.id);
-        const reply=await fetchImpl(`https://${DOMAIN}/admin/api/${VERSION}/graphql.json`,{method:'POST',redirect:'error',
-          headers:{'Content-Type':'application/json','X-Shopify-Access-Token':config.accessToken},
-          body:JSON.stringify({query:CATALOGUE_COMPONENT_QUERY,variables:{ids}}),signal:AbortSignal.timeout(20000)});
-        const part=await boundedJson(reply);totalBytes+=part.size;
-        if(totalBytes>CATALOGUE_LIMITS.totalBytes)throw catalogueError('RESPONSE_LIMIT',502);
+        const part=await fetchPage(CATALOGUE_COMPONENT_QUERY,{ids});
         const d=part.payload.data,rows=d?.nodes;
         if(!isDeepStrictEqual(d?.shop,shop))throw catalogueEvidenceError('component_batch_shop_mismatch');
         if(!Array.isArray(rows)||rows.length!==ids.length)throw catalogueEvidenceError('component_batch_count_mismatch');
@@ -145,11 +145,42 @@ export async function readBoundedCatalogue({config,fetchImpl,assertCurrent,conte
           byId.set(row.id,row);
         }
         for(const {product,variant} of selected){
-          const evidence=captureCatalogueVariantEvidence(product,variant,byId.get(variant.id),{context,shop,capturedAt});
+          const node=byId.get(variant.id);
+          let evidence;
+          try{evidence=captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt});}
+          catch(error){
+            if(catalogueEvidenceRejectionReason(error)!=='required_components_missing')throw error;
+            if(!pendingBundles.has(product.id))pendingBundles.set(product.id,[]);
+            pendingBundles.get(product.id).push({product,variant,node,capturedAt});
+            continue;
+          }
           for(const entry of evidence.components.entries){if(relationIds.has(entry.relationId))throw catalogueEvidenceError('component_relation_shared_across_variants');relationIds.add(entry.relationId);}
           variant.catalogueEvidence=evidence;
         }
         pages.push({kind:'components',capturedAt,sha256:digest(d),bytes:part.size,variants:rows.length});
+        await assertCurrent();
+      }
+      const parentIds=[...pendingBundles.keys()], parentBatch=CATALOGUE_LIMITS.productsPerPage;
+      if(pages.length+Math.ceil(parentIds.length/parentBatch)>CATALOGUE_LIMITS.pages)throw catalogueError('COVERAGE_LIMIT',502);
+      for(let start=0;start<parentIds.length;start+=parentBatch){
+        await assertCurrent();
+        const ids=parentIds.slice(start,start+parentBatch);
+        const part=await fetchPage(CATALOGUE_PRODUCT_BUNDLE_QUERY,{ids});
+        const d=part.payload.data,rows=d?.nodes;
+        if(!isDeepStrictEqual(d?.shop,shop))throw catalogueEvidenceError('product_bundle_batch_shop_mismatch');
+        if(!Array.isArray(rows)||rows.length!==ids.length)throw catalogueEvidenceError('product_bundle_batch_count_mismatch');
+        const seen=new Set();
+        for(const parent of rows){
+          if(!parent||!ids.includes(parent.id)||seen.has(parent.id))throw catalogueEvidenceError('product_bundle_batch_parent_invalid');
+          seen.add(parent.id);
+          for(const {product,variant,node,capturedAt} of pendingBundles.get(parent.id)){
+            variant.catalogueEvidence=captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt,productBundle:parent});
+            // Parent evidence cannot prove each selling variant's stock or component quantities.
+            variant.available=variant.inventory=variant.stock.available=null;
+            product.inventory=product.stock.available=null;
+          }
+        }
+        pages.push({kind:'product_bundles',capturedAt:new Date().toISOString(),sha256:digest(d),bytes:part.size,products:rows.length});
         await assertCurrent();
       }
       return {products,shop,pages,totalBytes,completedAt:pages.at(-1).capturedAt,snapshotConsistency:'unverified'};

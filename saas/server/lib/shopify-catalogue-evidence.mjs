@@ -14,6 +14,16 @@ export const CATALOGUE_COMPONENT_QUERY=`query RunvaraCatalogueComponents($ids: [
     }
   } }
 }`;
+export const CATALOGUE_PRODUCT_BUNDLE_QUERY=`query RunvaraCatalogueProductBundles($ids: [ID!]!) {
+  shop { id myshopifyDomain currencyCode }
+  nodes(ids: $ids) { ... on Product {
+    id updatedAt
+    bundleComponents(first: 30) {
+      pageInfo { hasNextPage hasPreviousPage }
+      nodes { componentProduct { id } }
+    }
+  } }
+}`;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
 const rejectionReasons = new WeakMap();
 // Callers supply fixed labels. Keep them out of the error payload and message.
@@ -62,7 +72,20 @@ export function inspectCatalogueSourceFields(product,capturedAt){
     captureSelectedOptions(v.selectedOptions);
   }
 }
-export function captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt,now=Date.now()}={}){
+function assertCatalogueProductBundle(product,node) {
+  if(!keys(node,['id','updatedAt','bundleComponents'])||node.id!==product.id||node.updatedAt!==product.updatedAt)fail('product_bundle_parent_mismatch');
+  const connection=node.bundleComponents;
+  if(!keys(connection,['nodes','pageInfo'])||!keys(connection.pageInfo,['hasNextPage','hasPreviousPage'])
+    ||connection.pageInfo.hasNextPage!==false||connection.pageInfo.hasPreviousPage!==false
+    ||!Array.isArray(connection.nodes)||connection.nodes.length>30)fail('product_bundle_response_incomplete');
+  if(!connection.nodes.length)fail('product_and_variant_components_missing');
+  for(const entry of connection.nodes){
+    if(!keys(entry,['componentProduct'])||!keys(entry.componentProduct,['id'])
+      ||!id(entry.componentProduct.id,'Product')||entry.componentProduct.id===product.id)fail('product_bundle_component_invalid');
+  }
+}
+
+export function captureCatalogueVariantEvidence(product,variant,node,{context,shop,capturedAt,now=Date.now(),productBundle}={}){
   validateCatalogueEvidenceContext(context,capturedAt,now);
   if(!keys(shop,['id','myshopifyDomain','currencyCode'])||shop.id!==CATALOGUE_SHOP_ID||shop.myshopifyDomain!=='wavtzm-vy.myshopify.com'||!/^[A-Z]{3}$/.test(shop.currencyCode))fail('evidence_shop_invalid');
   if(!plain(product)||!plain(variant)||!keys(node,['id','sku','updatedAt','price','requiresComponents','selectedOptions','product','productVariantComponents'])
@@ -93,10 +116,15 @@ export function captureCatalogueVariantEvidence(product,variant,node,{context,sh
     if(!Number.isSafeInteger(x.quantity)||x.quantity<1||x.quantity>1000000)fail('component_quantity_invalid');
     relations.add(x.id);variants.add(x.productVariant.id);return {relationId:x.id,componentVariantId:x.productVariant.id,consumedQuantity:x.quantity};
   });
-  if(node.requiresComponents&&!components.length)fail('required_components_missing');
+  const productLevel=node.requiresComponents&&!components.length;
+  if(productLevel){
+    if(productBundle===undefined)fail('required_components_missing');
+    assertCatalogueProductBundle(product,productBundle);
+  }
   return {schema:'runvara-catalogue-structured-source/v1',workspaceId:context.workspaceId,connectionId:context.connectionId,revisionAtCapture:context.revision,
     sourceAccountId:shop.id,sourceDomain:shop.myshopifyDomain,productId:product.id,variantId:variant.id,capturedAt,
     productUpdatedAt:node.product.updatedAt,variantUpdatedAt:node.updatedAt,priceDecimal:node.price,currency:shop.currencyCode,
-    ...options,components:{complete:true,entries:components},onlineStorePublicationObserved:node.product.status==='ACTIVE'&&node.product.onlineStoreUrl!==null,
+    ...options,components:productLevel?{complete:false,entries:[],source:'shopify_product_bundle'}:{complete:true,entries:components},
+    onlineStorePublicationObserved:node.product.status==='ACTIVE'&&node.product.onlineStoreUrl!==null,
     retailPolicyStatus:'unverified',componentRolePolicyStatus:'unverified',raw:structuredClone(node)};
 }
