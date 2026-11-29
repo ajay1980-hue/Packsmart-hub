@@ -121,10 +121,46 @@ test('product-level bundle lookup is deduplicated and saves identity with unknow
   assert.equal(receipt.status,'imported');
   assert.deepEqual(receipt.pages.map(x=>x.kind),['catalogue','components','product_bundles']);
   assert.equal(receipt.variantCount,3);
+  assert.equal(result.payload.run.bundleReviewCount,2);
+});
+
+test('seven Pack of 1000 variants with explicit empty component lists import with stock held unknown',async t=>{
+  const bundles=Array.from({length:7},(_,index)=>{
+    const p=product(index+1),v=p.variants.nodes[0];
+    v.title='Pack of 1000';
+    v.selectedOptions=[{name:'Pack Size',value:'Pack of 1000'}];
+    v.requiresComponents=true;
+    return p;
+  });
+  const f=await fixture(t,{providerFetch:()=>response(page([...bundles,product(8)])),componentFetch:payload=>{
+    for(const node of payload.data.nodes.filter(node=>node.requiresComponents))node.productVariantComponents.nodes=[];
+    return response(payload);
+  }});
+  const result=await f.submit();
+  assert.equal(result.status,200);
+  assert.equal(result.payload.run.status,'imported');
+  assert.equal(result.payload.run.variantCount,8);
+  assert.equal(result.payload.run.bundleReviewCount,7);
+  const saved=f.fake.states.get(ID);
+  assert.doesNotThrow(()=>assertCatalogueSavedPreservation(saved));
+  for(const p of saved.products.slice(0,7)){
+    const [v]=p.variants;
+    assert.deepEqual(v.catalogueEvidence.components,{complete:false,entries:[],source:'shopify_bundle_components_missing'});
+    assert.equal(v.catalogueEvidence.soldPackQuantity,null);
+    assert.equal(v.priceDecimal,'12.30');
+    assert.deepEqual([v.inventory,v.available,v.stock.available,p.inventory,p.stock.available],[null,null,null,null,null]);
+  }
+  const rows=deriveOperations(saved).productRows;
+  assert.ok(rows.slice(0,7).every(row=>row.available===null&&row.inventory===null&&row.margin===null));
+  assert.equal(rows[7].inventory,12);
+  assert.equal(rows[7].available,true);
+  assert.equal((await f.status()).payload.run.bundleReviewCount,7);
+  assert.equal((await f.submit()).payload.run.bundleReviewCount,7);
+  assert.equal(f.reads.length,3);
 });
 
 for(const [defect,reason] of [
-  ['empty','product_and_variant_components_missing'],['truncated','product_bundle_response_incomplete'],
+  ['missing-connection','product_bundle_response_incomplete'],['truncated','product_bundle_response_incomplete'],
   ['parent-changed','product_bundle_parent_mismatch'],['wrong-shop','product_bundle_batch_shop_mismatch'],
   ['foreign-parent','product_bundle_batch_parent_invalid'],['self-component','product_bundle_component_invalid']
 ])test('product-level lookup refuses '+defect+' without replacing saved rows or replaying',async t=>{
@@ -134,7 +170,8 @@ for(const [defect,reason] of [
     return response(payload);
   },productBundleFetch:payload=>{
     const parent=payload.data.nodes[0];
-    if(defect!=='empty')parent.bundleComponents.nodes=[{componentProduct:{id:'gid://shopify/Product/999'}}];
+    parent.bundleComponents.nodes=[{componentProduct:{id:'gid://shopify/Product/999'}}];
+    if(defect==='missing-connection')delete parent.bundleComponents;
     if(defect==='truncated')parent.bundleComponents.pageInfo.hasNextPage=true;
     if(defect==='parent-changed')parent.updatedAt='2026-11-01T12:01:00.000Z';
     if(defect==='wrong-shop')payload.data.shop={...payload.data.shop,id:'gid://shopify/Shop/999'};

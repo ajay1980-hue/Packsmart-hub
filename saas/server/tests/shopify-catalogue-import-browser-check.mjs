@@ -17,9 +17,6 @@ try{
    providerFetch:()=>response(dataPage([product(1),component,archived,bundle])),componentFetch:payload=>{
     payload.data.nodes.find(row=>row.product.id===bundle.id).productVariantComponents.nodes=[];
     return response(payload);
-   },productBundleFetch:payload=>{
-    payload.data.nodes[0].bundleComponents.nodes=[{componentProduct:{id:component.id}}];
-    return response(payload);
    }});
   const context=await browser.newContext({viewport:{width,height:900}});
   await context.addCookies([{name:'packsmart_session',value:f.token,url:f.base,httpOnly:true,sameSite:'Strict'}]);
@@ -32,6 +29,7 @@ try{
    check(await page.locator('#sync-all-channels').isDisabled(),'broad sync blocked');check(await page.locator('#sync-shopify').isDisabled(),'legacy Shopify sync blocked');
    check(f.reads.length===0,'opening dashboard does not read provider');
    await page.locator('#catalogue-import-start').click();await page.getByText('Catalogue saved. Reload dashboard to view the current rows.',{exact:true}).waitFor();
+   check(await page.getByText('1 bundle variant needs component review. Sellable stock is unknown.',{exact:true}).isVisible(),'import receipt reports unverified bundle stock');
    check(await page.locator('#catalogue-import-start').isDisabled(),'no repeat button after completion');check(f.reads.length===3,'one catalogue page, one variant batch and one parent lookup');
    await page.locator('#catalogue-import-status').click();await page.getByText('Status checked. This did not repeat the import.',{exact:true}).waitFor();
    check(f.reads.length===3,'status read does not invoke provider');
@@ -41,7 +39,7 @@ try{
    await page.locator('#catalogue-import-panel summary').filter({hasText:'active source records'}).click();
    const text=await page.locator('#catalogue-import-panel').innerText();
    check(text.includes('12.30 GBP'),'original decimal plus source currency');check(text.includes('component')&&text.includes('bundle'),'component and bundle classifications visible');
-   check(await page.locator('#catalogue-import-panel').getByText(/TEST-4 .*sellable: Unknown.*Bundle variant mapping unverified/).isVisible(),'unmapped bundle has no verified sellable stock');
+   check(await page.locator('#catalogue-import-panel').getByText(/TEST-4 .*sellable: Unknown.*Shopify component lists are empty/).isVisible(),'unmapped bundle has no verified sellable stock');
    check(text.includes('archived source records (1)'),'archived separated');check(text.includes('retail eligibility not verified'),'no retail assumption');
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'responsive layout');
    await page.screenshot({path:path.join(folder,`catalogue-${width}.png`),fullPage:false});

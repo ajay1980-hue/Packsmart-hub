@@ -33,6 +33,7 @@ for(const [name,change,code] of [
   ['missing price provenance',f=>delete f.products[0].variants[0].source.currencySource,'CATALOGUE_UNVERIFIED'],
   ['malformed price',f=>f.products[0].variants[0].priceDecimal='NaN','CATALOGUE_UNVERIFIED'],
   ['missing enriched evidence',f=>delete f.products[0].variants[0].catalogueEvidence,'CATALOGUE_UNVERIFIED'],
+  ['unmapped bundle components',f=>{f.products[0].variants[0].catalogueEvidence.components={complete:false,entries:[],source:'shopify_bundle_components_missing'};},'CATALOGUE_UNVERIFIED'],
   ['missing variant',f=>f.products[0].variants.pop(),'CATALOGUE_UNVERIFIED'],
   ['extra variant',f=>f.products[0].variants.push(structuredClone(f.products[0].variants[0])),'CATALOGUE_UNVERIFIED'],
   ['foreign evidence',f=>f.products[0].workspaceId='beta','CATALOGUE_UNVERIFIED'],
