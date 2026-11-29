@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {PACKSMART_BUNDLE_POLICY as pinned,canonicalBundleRoster,verifyBundleMembership,createBundleRosterValidator,validatePacksmartBundleRoster,SUPPORT_BUNDLE_CONTEXT_SELECT,supportBundleContextFromState} from '../lib/support-bundle-policy.mjs';
 import {createBundleSupportProjection,supportBundleProductProjection,supportProductReply,productOnlySupportReply} from '../lib/support-product-facts.mjs';
 import {syntheticBundleFixture,addSyntheticUnmapped} from './support-bundle-fixtures.mjs';
+import {compactCatalogueProductSource} from '../lib/shopify-catalogue-source.mjs';
 const evaluate=f=>createBundleRosterValidator(f.policy)(f.products,f.context,{now:f.now});
 test('production policy remains pinned; synthetic full roster is not the audited original',()=>{
   assert.equal(pinned.digest,'a7f34c219e4b88923457d8911893d9f05d0818b2a609ce15d44294c3464f36da');assert.equal(pinned.canonicalBytes,21911);assert.equal(Object.keys(pinned.parents).length,15);assert.equal(Object.keys(pinned.outers).length,5);
@@ -72,4 +73,19 @@ test('safe context projection excludes credentials, bindings hashes, orders and 
   const ctx=supportBundleContextFromState({workspace:{id:f.context.workspaceId},_revision:f.context.revision,shopifyCatalogueImports:[r],connections:[{encryptedCredentials:'PRIVATE'}]});
   assert.equal(ctx.connectionId,f.context.connectionId);assert.doesNotMatch(JSON.stringify(ctx),/PRIVATE|credential|encrypted|binding/i);assert.doesNotMatch(SUPPORT_BUNDLE_CONTEXT_SELECT,/credential|encrypted|orders|customers/i);
   assert.match(SUPPORT_BUNDLE_CONTEXT_SELECT,/shopifyCatalogueImports->-1/);assert.match(productOnlySupportReply(null).reply,/does not look up orders/);
+});
+
+test('compact source preserves verified support facts and rejects damaged or inconsistent evidence',()=>{
+  const f=syntheticBundleFixture();
+  const expected=evaluate(f);
+  f.products=f.products.map(compactCatalogueProductSource);
+  assert.deepEqual(evaluate(f),expected);
+
+  const damaged=structuredClone(f);
+  damaged.products[0].raw.data='AAAA';
+  assert.equal(evaluate(damaged),null);
+
+  const inconsistent=structuredClone(f);
+  inconsistent.products[0].variants[0].catalogueEvidence.components.entries[0].consumedQuantity--;
+  assert.equal(evaluate(inconsistent),null);
 });

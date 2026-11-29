@@ -1,5 +1,6 @@
 // Proposed saved-catalogue projection. No transport, model, credentials or writes.
 import {createBundleRosterValidator,PACKSMART_BUNDLE_POLICY} from './support-bundle-policy.mjs';
+import {restoreCatalogueProductSource} from './shopify-catalogue-source.mjs';
 export const SUPPORT_PRODUCT_WORKSPACE='packsmart-solutions';
 export const SUPPORT_PRODUCT_ACCOUNT='gid://shopify/Shop/105939173710';
 export const SUPPORT_PRODUCT_DOMAIN='wavtzm-vy.myshopify.com';
@@ -66,7 +67,10 @@ export function supportProductProjection(workspaceId,products,sku,{now=Date.now(
   }
   // Even an ineligible duplicate blocks choosing the first matching SKU.
   if(candidates.length!==1)return null;
-  const {p,v}=candidates[0],c=p.catalogueClassification;
+  const candidate=candidates[0];
+  let p;
+  try{p=restoreCatalogueProductSource(candidate.p);}catch{return null;}
+  const v=p.variants.find(variant=>variant.id===candidate.v.id),c=p.catalogueClassification;
   if(!scoped(p)||!scoped(v)||p.provider!=='shopify'||p.externalId!==p.id||v.externalId!==v.id||p.status!=='active'||p.catalogueObserved!==true
     ||!source(p.source,'Product',p.id,now)||!source(v.source,'ProductVariant',v.id,now)||p.source.capturedAt!==v.source.capturedAt
     ||!plain(c)||c.kind!=='retail'||c.retailVerified!==true||c.basis!=='source_product_type'

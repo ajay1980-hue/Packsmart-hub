@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { compactCatalogueProductSource } from './shopify-catalogue-source.mjs';
 import { assertCatalogueSavedPreservation, assertCatalogueReplacementPreserved } from './shopify-catalogue-preservation.mjs';
 import { compactStateBytes, isCatalogueCapacityRejection } from './catalogue-save-capacity.mjs';
 import { performance } from 'node:perf_hooks';
@@ -281,7 +282,7 @@ export function createCatalogueImporter({store,integrations,env,policy,fetchImpl
       if(catalogueEvidenceRejectionReason(error))throw error;
       throw catalogueError(error.code?.replace(/^SHOPIFY_CATALOGUE_/, '') || 'READ_FAILED',error.status || 502);
     }
-    const next=structuredClone(current), incoming=new Map(stage.products.map(p=>[p.id,p]));
+    const next=structuredClone(current), incoming=new Map(stage.products.map(p=>[p.id,compactCatalogueProductSource(p)]));
     const seen=new Set();
     next.products=(current.products || []).map(p=>{
       if(p.provider!=='shopify') return p;

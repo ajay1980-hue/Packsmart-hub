@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {restoreCatalogueProductSource} from './shopify-catalogue-source.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {captureCatalogueVariantEvidence,inspectCatalogueSourceFields,CATALOGUE_SHOP_ID} from './shopify-catalogue-evidence.mjs';
 const gid=(type,id)=>`gid://shopify/${type}/${id}`;
@@ -65,11 +66,12 @@ export function createBundleRosterValidator(policy){
         ||!Array.isArray(products)||products.length>200||!Number.isSafeInteger(ctx.productCount)||!Number.isSafeInteger(ctx.variantCount))return null;
       const pids=new Set(),vids=new Set(),relationIds=new Set(),rows=[],facts=[];let observed=0,observedVariants=0,total=0;
       const inWindow=x=>fresh(x,now)&&Date.parse(x)>=Date.parse(ctx.startedAt)&&Date.parse(x)<=Date.parse(ctx.sourceCapturedAt);
-      for(const p of products){
+      for(let p of products){
         if(!scope(p,ctx)||!identity(p.id,'Product')||pids.has(p.id)||!Array.isArray(p.variants)||p.variants.length>50)return null;pids.add(p.id);
         for(const v of p.variants){if(!scope(v,ctx)||!identity(v.id,'ProductVariant')||vids.has(v.id)||++total>1000)return null;vids.add(v.id);}
         if(p.provider==='shopify'&&p.catalogueObserved===true){observed++;observedVariants+=p.variants.length;}
         if(!Object.hasOwn(pinned.parents,p.id))continue; // Never prefilter policy variants.
+        p=restoreCatalogueProductSource(p);
         if(!scope(p,ctx)||p.externalId!==p.id||p.provider!=='shopify'||p.catalogueObserved!==true||p.status!=='active'||p.currency!=='GBP'
           ||!scope(p.raw,ctx)||p.raw.id!==p.id||p.raw.status!=='ACTIVE'||p.raw.updatedAt!==p.updatedAt||p.raw.onlineStoreUrl!==p.onlineStoreUrl||p.onlineStoreUrl===null
           ||!plain(p.raw.variants)||p.raw.variants.pageInfo?.hasNextPage!==false||!Array.isArray(p.raw.variants.nodes)||p.raw.variants.nodes.length!==p.variants.length)return null;
