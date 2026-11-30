@@ -225,6 +225,39 @@
     root.append(check);
     if(productReadinessMessage){const message=node('p',productReadinessMessage);message.id='product-readiness-result';message.setAttribute('role','status');root.append(message);}
   }
+  const packsmartBulkQuoteSkus = new Set(['BE-EP4-1000', 'BP4-1000', 'BP5-1000']);
+  function mountBulkCatalogueQuotes(root, node, products) {
+    const quoteOnly = new Set();
+    if (state.session?.workspace?.id !== 'packsmart-solutions' || state.session?.user?.role !== 'owner') return quoteOnly;
+
+    const section = document.createElement('section');
+    section.id = 'catalogue-bulk-quotes';
+    section.append(node('h3', 'Bulk orders by quote'));
+    const list = document.createElement('ul');
+    for (const product of products) {
+      if (product.status !== 'active' || product.catalogueObserved !== true) continue;
+      for (const variant of product.variants || []) {
+        if (!packsmartBulkQuoteSkus.has(variant.sku)) continue;
+        quoteOnly.add(variant);
+        const item = node('li', product.title + ' · ' + variant.sku + ' · ');
+        const link = node('a', 'Request a delivered quote');
+        link.setAttribute('aria-label', 'Request a delivered quote for ' + variant.sku);
+        const message = 'Please quote delivered ' + product.title + ' (' + variant.sku + '), 1,000 units.';
+        const url = new URL('https://packsmartsolutions.com/pages/request-a-quote');
+        url.hash = new URLSearchParams({bp2:'1', body:message, postcode:''}).toString();
+        link.href = url.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        item.append(link);
+        list.append(item);
+      }
+    }
+    if (quoteOnly.size) {
+      section.append(list);
+      root.append(section);
+    }
+    return quoteOnly;
+  }
   function mountCatalogueImport() {
     const root=$('#catalogue-import-panel'), c=state.data?.catalogueImport;
     if(!root) return;
@@ -288,6 +321,7 @@
       root.append(check);if(credentialDiagnosticMessage){const message=node('p',credentialDiagnosticMessage);message.id='shopify-credential-diagnostic-result';root.append(message);}
     }
     const products=(state.data.products || []).filter(p=>p.provider==='shopify');
+    const quoteOnly = mountBulkCatalogueQuotes(root, node, products);
     for(const status of ['active','unlisted','draft','archived','unknown']){
       const rows=products.filter(p=>(['active','unlisted','draft','archived'].includes(p.status)?p.status:'unknown')===status);if(!rows.length)continue;
       const group=node('details','');group.append(node('summary',status+' source records ('+rows.length+') — retail eligibility not verified'));
@@ -297,7 +331,8 @@
           const components=v.catalogueEvidence?.components;
           const bundleNote=components?.source==='shopify_bundle_components_missing'?' | Shopify component lists are empty':
             components?.complete===false?' | Bundle variant mapping unverified':'';
-          group.append(node('p',(v.sku || v.id)+' | '+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id+bundleNote));
+          const priceLabel = quoteOnly.has(v) ? 'Quote only | Saved price: ' : '';
+          group.append(node('p',(v.sku || v.id)+' | '+priceLabel+(v.priceDecimal ?? v.price ?? 'Unknown price')+' '+(v.currency || 'Unknown currency')+' | sellable: '+(v.stock?.available ?? v.inventory ?? 'Unknown')+' | '+v.id+bundleNote));
         }
       }root.append(group);
     }

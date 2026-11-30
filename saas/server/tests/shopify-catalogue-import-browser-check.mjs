@@ -8,10 +8,12 @@ import {CATALOGUE_PATH} from '../lib/shopify-catalogue-import.mjs';
 import {SHOPIFY_DIAGNOSTIC_PATH} from '../lib/shopify-credential-metadata.mjs';
 const folder=path.resolve(process.env.CATALOGUE_BROWSER_EVIDENCE || '.catalogue-browser-evidence');await fs.mkdir(folder,{recursive:true});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
-let checks=0,external=0;const failures=[],events=[];const check=(x,label)=>{assert.ok(x,label);checks++;};
+let checks=0,external=0;const failures=[],events=[];let importedState;const check=(x,label)=>{assert.ok(x,label);checks++;};
 try{
  for(const width of [390,1200]){
   const component=product(2,{productType:'Component'}),archived=product(3,{status:'ARCHIVED'}),bundle=product(4);bundle.variants.nodes[0].requiresComponents=true;
+  bundle.variants.nodes[0].sku='BP5-1000';
+  archived.variants.nodes[0].sku='BP4-1000';
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
   const f=await fixture(null,{port,env:{NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`},
    providerFetch:()=>response(dataPage([product(1),component,archived,bundle])),componentFetch:payload=>{
@@ -36,10 +38,16 @@ try{
    await page.reload({waitUntil:'networkidle'});await page.locator('#app-shell').waitFor({state:'visible'});
    if(width<900)await page.locator('#mobile-menu').click();await page.locator('#main-nav [data-view="channels"]').click();
    check(await page.locator('#catalogue-import-start').isDisabled(),'reload retains logical request outcome');
+   const quoteLinks=page.locator('#catalogue-bulk-quotes a');
+   check(await quoteLinks.count()===1,'only current active quote-only variant gets a quote link');
+   const quoteUrl=new URL(await quoteLinks.first().getAttribute('href'));
+   const quoteBody=new URLSearchParams(quoteUrl.hash.slice(1)).get('body');
+   check(quoteUrl.origin==='https://packsmartsolutions.com'&&quoteUrl.pathname==='/pages/request-a-quote'
+     &&quoteBody.includes('BP5-1000')&&quoteBody.includes('1,000 units'),'quote link prefills the selected variant and quantity');
    await page.locator('#catalogue-import-panel summary').filter({hasText:'active source records'}).click();
    const text=await page.locator('#catalogue-import-panel').innerText();
    check(text.includes('12.30 GBP'),'original decimal plus source currency');check(text.includes('component')&&text.includes('bundle'),'component and bundle classifications visible');
-   check(await page.locator('#catalogue-import-panel').getByText(/TEST-4 .*sellable: Unknown.*Shopify component lists are empty/).isVisible(),'unmapped bundle has no verified sellable stock');
+   check(await page.locator('#catalogue-import-panel').getByText(/BP5-1000 .*Quote only.*Saved price:.*sellable: Unknown.*Shopify component lists are empty/).isVisible(),'unmapped bundle has no verified sellable stock');
    check(text.includes('archived source records (1)'),'archived separated');check(text.includes('retail eligibility not verified'),'no retail assumption');
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'responsive layout');
    await page.screenshot({path:path.join(folder,`catalogue-${width}.png`),fullPage:false});
@@ -48,6 +56,7 @@ try{
    check(await page.locator('#economics-body .economics-row').count()===2,'active view excludes internal component and archived rows');
    check(f.server.packsmart.scheduler.status.lastTickAt===null && f.server.packsmart.agentOps.status.lastTickAt===null,'workers never run');
    const record=f.fake.states.get(ID).shopifyCatalogueImports[0];check(record.status==='imported','durable completion');
+   importedState=structuredClone(f.fake.states.get(ID));
   }finally{await context.close();await f.close();}
  }
  for(const scenario of ['disabled','expired','uncertain','evidence-invalid']){
@@ -55,7 +64,7 @@ try{
   const env={NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`};
   if(scenario==='disabled')env.RUNVARA_QUIET_SHOPIFY_CATALOGUE='disabled/v1';
   if(scenario==='expired')env.RUNVARA_SHOPIFY_CATALOGUE_EXPIRES_AT='2020-01-01T00:00:00.000Z';
-  const f=await fixture(null,{port,env,providerFetch:()=>{
+  const f=await fixture(null,{port,env,state:scenario==='disabled'?importedState:undefined,providerFetch:()=>{
     if(scenario!=='evidence-invalid')throw Error('Synthetic unknown source outcome');
     return response(dataPage([product(1,{onlineStoreUrl:'https://private-shopify-payload.invalid/'})]));
   }});
@@ -64,7 +73,7 @@ try{
   await page.route('**/*',r=>{const q=r.request(),u=new URL(q.url());if(u.origin!==f.base){external++;return r.abort();}events.push({method:q.method(),path:u.pathname});return r.continue();});
   try{
    await page.goto(f.base,{waitUntil:'networkidle'});await page.locator('#app-shell').waitFor({state:'visible'});await page.locator('#main-nav [data-view="channels"]').click();
-   if(scenario==='disabled'){check(await page.locator('#catalogue-import-start').count()===0,'default off has no import action');check(await page.locator('#shopify-credential-diagnostic').count()===0,'default off has no diagnostic action');check(f.reads.length===0,'default off makes no provider calls');}
+   if(scenario==='disabled'){check(await page.locator('#catalogue-import-start').count()===0,'default off has no import action');check(await page.locator('#shopify-credential-diagnostic').count()===0,'default off has no diagnostic action');check(f.reads.length===0,'default off makes no provider calls');check(await page.getByRole('link',{name:'Request a delivered quote for BP5-1000'}).isVisible(),'saved quote link available with imports off');}
    if(scenario==='expired'){check(await page.locator('#catalogue-import-start').isDisabled(),'expired descriptor disabled');check(f.reads.length===0,'expired descriptor makes no provider calls');}
    if(scenario==='uncertain'){
     await page.locator('#catalogue-import-start').click();await page.getByText('Outcome needs reconciliation:',{exact:false}).waitFor();check(await page.locator('#catalogue-import-start').isDisabled(),'uncertain response cannot be resubmitted');
