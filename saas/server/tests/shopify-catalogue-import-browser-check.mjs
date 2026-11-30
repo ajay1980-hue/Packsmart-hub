@@ -12,11 +12,13 @@ let checks=0,external=0;const failures=[],events=[];let importedState;const chec
 try{
  for(const width of [390,1200]){
   const component=product(2,{productType:'Component'}),archived=product(3,{status:'ARCHIVED'}),bundle=product(4);bundle.variants.nodes[0].requiresComponents=true;
+  const direct=product(1);direct.variants.nodes[0].sku='BE-EP4-25';
   bundle.variants.nodes[0].sku='BP5-1000';
+  bundle.variants.nodes[0].selectedOptions=[{name:'Pack Size',value:'Pack of 1000'}];
   archived.variants.nodes[0].sku='BP4-1000';
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
   const f=await fixture(null,{port,env:{NODE_ENV:'test',APP_PUBLIC_URL:`http://127.0.0.1:${port}`},
-   providerFetch:()=>response(dataPage([product(1),component,archived,bundle])),componentFetch:payload=>{
+   providerFetch:()=>response(dataPage([direct,component,archived,bundle])),componentFetch:payload=>{
     payload.data.nodes.find(row=>row.product.id===bundle.id).productVariantComponents.nodes=[];
     return response(payload);
    }});
@@ -40,10 +42,31 @@ try{
    check(await page.locator('#catalogue-import-start').isDisabled(),'reload retains logical request outcome');
    const quoteLinks=page.locator('#catalogue-bulk-quotes a');
    check(await quoteLinks.count()===1,'only current active quote-only variant gets a quote link');
+   check(await quoteLinks.first().getAttribute('aria-disabled')===null,'owner can open the quote link');
    const quoteUrl=new URL(await quoteLinks.first().getAttribute('href'));
    const quoteBody=new URLSearchParams(quoteUrl.hash.slice(1)).get('body');
    check(quoteUrl.origin==='https://packsmartsolutions.com'&&quoteUrl.pathname==='/pages/request-a-quote'
      &&quoteBody.includes('BP5-1000')&&quoteBody.includes('1,000 units'),'quote link prefills the selected variant and quantity');
+   const trial=page.locator('#catalogue-product-trial'), sku=trial.getByLabel('SKU'), question=trial.getByLabel('Question');
+   const preview=trial.getByRole('button',{name:'Preview answer'}), answer=trial.getByRole('status');
+   await sku.fill('BE-EP4-25');
+   await preview.click();
+   check((await answer.innerText()).includes('25 units. The saved Shopify price was GBP 12.30'),'ordinary price and pack come from saved evidence');
+   await question.selectOption('stock');
+   check((await answer.innerText()).trim()==='','changing the question clears the prior answer');
+   await preview.click();
+   check((await answer.innerText()).includes('Current stock and delivery require confirmation'),'live stock goes to a person');
+   const contact=answer.getByRole('link',{name:'Contact Packsmart'});
+   check(await contact.getAttribute('href')==='https://packsmartsolutions.com/pages/contact'
+     &&await contact.getAttribute('aria-disabled')===null,'human handoff uses the official contact page');
+   await question.selectOption('price');
+   await sku.fill('BP5-1000');
+   await preview.click();
+   check(/quote-only/.test(await answer.innerText())&&!/12\.30/.test(await answer.innerText()),'quote-only packs do not return a saved price as a quote');
+   await sku.fill('BE-EP4-500');
+   await preview.click();
+   check((await answer.innerText()).includes('outside the product trial'),'unsupported assumptions hand off safely');
+   check(f.reads.length===3,'answer previews do not call Shopify');
    await page.locator('#catalogue-import-panel summary').filter({hasText:'active source records'}).click();
    const text=await page.locator('#catalogue-import-panel').innerText();
    check(text.includes('12.30 GBP'),'original decimal plus source currency');check(text.includes('component')&&text.includes('bundle'),'component and bundle classifications visible');
@@ -73,7 +96,32 @@ try{
   await page.route('**/*',r=>{const q=r.request(),u=new URL(q.url());if(u.origin!==f.base){external++;return r.abort();}events.push({method:q.method(),path:u.pathname});return r.continue();});
   try{
    await page.goto(f.base,{waitUntil:'networkidle'});await page.locator('#app-shell').waitFor({state:'visible'});await page.locator('#main-nav [data-view="channels"]').click();
-   if(scenario==='disabled'){check(await page.locator('#catalogue-import-start').count()===0,'default off has no import action');check(await page.locator('#shopify-credential-diagnostic').count()===0,'default off has no diagnostic action');check(f.reads.length===0,'default off makes no provider calls');check(await page.getByRole('link',{name:'Request a delivered quote for BP5-1000'}).isVisible(),'saved quote link available with imports off');}
+   if(scenario==='disabled'){
+    check(await page.locator('#catalogue-import-start').count()===0,'default off has no import action');
+    check(await page.locator('#shopify-credential-diagnostic').count()===0,'default off has no diagnostic action');
+    check(await page.getByRole('link',{name:'Request a delivered quote for BP5-1000'}).isVisible(),'saved quote link available with imports off');
+
+    const initial=structuredClone(f.fake.states.get(ID));
+    const trial=page.locator('#catalogue-product-trial');
+    const previewSaved=async()=>{
+     await page.reload({waitUntil:'networkidle'});
+     await page.locator('#main-nav [data-view="channels"]').click();
+     await trial.getByLabel('SKU').fill('BE-EP4-25');
+     await trial.getByRole('button',{name:'Preview answer'}).click();
+     return trial.getByRole('status').innerText();
+    };
+    const receipt=f.fake.states.get(ID).shopifyCatalogueImports.at(-1);
+    for(const field of ['startedAt','sourceCapturedAt','completedAt'])receipt[field]=new Date(Date.parse(receipt[field])-172800000).toISOString();
+    check((await previewSaved()).includes('stale or unverified'),'stale capture blocks a saved price');
+    f.fake.states.set(ID,structuredClone(initial));
+    const archive=f.fake.states.get(ID).products.find(product=>product.status==='archived');
+    archive.variants[0].sku='BE-EP4-25';
+    check((await previewSaved()).includes('could not be matched to one saved variant'),'duplicate SKU blocks an answer');
+    check(f.reads.length===0,'closed import window and product trial make no provider calls');
+    await context.clearCookies();
+    await page.reload({waitUntil:'networkidle'});
+    check(await trial.isHidden(),'product trial is unavailable without the owner session');
+   }
    if(scenario==='expired'){check(await page.locator('#catalogue-import-start').isDisabled(),'expired descriptor disabled');check(f.reads.length===0,'expired descriptor makes no provider calls');}
    if(scenario==='uncertain'){
     await page.locator('#catalogue-import-start').click();await page.getByText('Outcome needs reconciliation:',{exact:false}).waitFor();check(await page.locator('#catalogue-import-start').isDisabled(),'uncertain response cannot be resubmitted');
