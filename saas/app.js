@@ -258,6 +258,97 @@
     }
     return quoteOnly;
   }
+  const packsmartProductTrialSkus = new Set(['BE-EP4-25', 'BP4-25', 'BP5-25', ...packsmartBulkQuoteSkus]);
+  function canUseOwnerProductTrial() {
+    return state.session?.ownerWorkspace === true && state.session.workspace?.id === 'packsmart-solutions'
+      && state.session.user?.role === 'owner' && !ownerWorkspaceClosed && Date.parse(state.session.expiresAt) > Date.now();
+  }
+
+  function ownerProductTrialAnswer(products, catalogue, sku, question, now) {
+    const handoff = message => ({message, handoff:true});
+    if (!packsmartProductTrialSkus.has(sku)) return handoff('This SKU is outside the product trial. Ask Packsmart to confirm the product.');
+    const run = catalogue.run;
+    const started = Date.parse(run?.startedAt), captured = Date.parse(run?.sourceCapturedAt), completed = Date.parse(run?.completedAt);
+    if (run?.status !== 'imported' || run.currency !== 'GBP' || !run.sourceAccountId
+      || !(started <= captured && captured <= completed && completed <= now && now - started <= 86400000)) {
+      return handoff('The saved catalogue is stale or unverified. Ask Packsmart to confirm current product details.');
+    }
+
+    const matches = products.flatMap(product => (product.variants || []).filter(variant => variant.sku === sku)
+      .map(variant => ({product, variant})));
+    if (matches.length !== 1) return handoff('The SKU could not be matched to one saved variant. Ask Packsmart to confirm it.');
+    const {product, variant} = matches[0];
+    const productCapture = Date.parse(product.source?.capturedAt);
+    if (product.provider !== 'shopify' || product.status !== 'active' || product.catalogueObserved !== true
+      || product.source?.accountId !== run.sourceAccountId || variant.source?.accountId !== run.sourceAccountId
+      || product.source?.domain !== catalogue.domain || variant.source?.domain !== catalogue.domain
+      || product.source?.capturedAt !== variant.source?.capturedAt || !(started <= productCapture && productCapture <= captured)
+      || variant.currency !== 'GBP' || !/^\d+(?:\.\d{1,6})?$/.test(variant.priceDecimal ?? '')) {
+      return handoff('The saved product evidence could not be verified. Ask Packsmart to confirm it.');
+    }
+    const packSize = packsmartBulkQuoteSkus.has(sku) ? 1000 : 25;
+    const packOptions = Array.isArray(variant.selectedOptions)
+      ? variant.selectedOptions.filter(option => option?.name === 'Pack Size') : [];
+    if (packOptions.length !== 1 || packOptions[0].value !== 'Pack of ' + packSize) {
+      return handoff('The pack size does not match the saved options. Ask Packsmart to confirm it.');
+    }
+    if (packsmartBulkQuoteSkus.has(sku)) {
+      return handoff(sku + ' contains 1,000 units and is quote-only. Packsmart can confirm availability and the delivered price.');
+    }
+    if (question !== 'price') return handoff('Current stock and delivery require confirmation from Packsmart. The catalogue is a saved snapshot.');
+    if (variant.catalogueEvidence?.components?.complete !== true) {
+      return handoff('The bundle components are unverified. Ask Packsmart to confirm the listing.');
+    }
+    return {message:sku + ' contains 25 units. The saved Shopify price was GBP ' + variant.priceDecimal + '. Confirm current price at checkout.', handoff:false};
+  }
+
+  function mountOwnerProductTrial(root, node, products, catalogue) {
+    if (!canUseOwnerProductTrial() || catalogue.run?.status !== 'imported') return;
+    const section = document.createElement('section');
+    section.id = 'catalogue-product-trial';
+    section.append(node('h3', 'Product answer trial'), node('p', 'Preview an answer using a verified EP4, BP4 or BP5 SKU. This stays in the owner dashboard.'));
+    const skuLabel = node('label', 'SKU');
+    skuLabel.htmlFor = 'product-trial-sku';
+    const sku = document.createElement('input');
+    sku.id = skuLabel.htmlFor;
+    sku.type = 'text';
+    sku.maxLength = 80;
+    sku.placeholder = 'BE-EP4-25';
+    const questionLabel = node('label', 'Question');
+    questionLabel.htmlFor = 'product-trial-question';
+    const question = document.createElement('select');
+    question.id = questionLabel.htmlFor;
+    for (const [value, label] of [['price', 'Price and pack size'], ['stock', 'Current stock'], ['delivery', 'Delivery']]) {
+      const option = node('option', label);
+      option.value = value;
+      question.append(option);
+    }
+    const preview = node('button', 'Preview answer');
+    preview.id = 'product-trial-preview';
+    preview.type = 'button';
+    preview.className = 'secondary';
+    const result = document.createElement('div');
+    result.setAttribute('role', 'status');
+    const session = state.session;
+    const clearResult = () => result.replaceChildren();
+    sku.addEventListener('input', clearResult);
+    question.addEventListener('change', clearResult);
+    preview.addEventListener('click', () => {
+      if (state.session !== session || !canUseOwnerProductTrial()) return clearResult();
+      const answer = ownerProductTrialAnswer(products, catalogue, sku.value.trim(), question.value, Date.now());
+      result.replaceChildren(node('p', answer.message));
+      if (answer.handoff) {
+        const link = node('a', 'Contact Packsmart');
+        link.href = 'https://packsmartsolutions.com/pages/contact';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        result.append(link);
+      }
+    });
+    section.append(skuLabel, sku, questionLabel, question, preview, result);
+    root.append(section);
+  }
+
   function mountCatalogueImport() {
     const root=$('#catalogue-import-panel'), c=state.data?.catalogueImport;
     if(!root) return;
@@ -322,6 +413,7 @@
     }
     const products=(state.data.products || []).filter(p=>p.provider==='shopify');
     const quoteOnly = mountBulkCatalogueQuotes(root, node, products);
+    mountOwnerProductTrial(root, node, state.data.products || [], c);
     for(const status of ['active','unlisted','draft','archived','unknown']){
       const rows=products.filter(p=>(['active','unlisted','draft','archived'].includes(p.status)?p.status:'unknown')===status);if(!rows.length)continue;
       const group=node('details','');group.append(node('summary',status+' source records ('+rows.length+') — retail eligibility not verified'));
@@ -349,10 +441,14 @@
         || control.id === 'shopify-token-exchange-start' && tokenCanRun()
         || control.id === 'shopify-token-exchange-status' && tokenDescriptor(state.data?.shopifyTokenExchange)
         || control.id === 'shopify-credential-diagnostic' && state.data?.shopifyCredentialDiagnosticAvailable === true
-        || control.id === 'product-readiness-check' && state.data?.productReadinessAvailable === true;
+        || control.id === 'product-readiness-check' && state.data?.productReadinessAvailable === true
+        || canUseOwnerProductTrial() && ['product-trial-sku', 'product-trial-question', 'product-trial-preview'].includes(control.id);
       if (!available && !control.disabled) { control.disabled = true; control.title = 'Not released in owner workspace mode'; }
     }
     for (const link of $('#app-shell').querySelectorAll('a')) {
+      if (canUseOwnerProductTrial() && link.origin === 'https://packsmartsolutions.com'
+        && (link.closest('#catalogue-bulk-quotes') && link.pathname === '/pages/request-a-quote'
+          || link.closest('#catalogue-product-trial') && link.pathname === '/pages/contact')) continue;
       if (link.getAttribute('aria-disabled') !== 'true') { link.setAttribute('aria-disabled', 'true'); link.tabIndex = -1; link.title = 'Not released in owner workspace mode'; }
     }
     if ($('#refresh-all').textContent !== 'Reload dashboard') $('#refresh-all').textContent = 'Reload dashboard';
