@@ -19,10 +19,10 @@ const prepare=(orderId='synthetic-order-1',requestId=itemId)=>prepareSandboxLabe
 });
 const approve=plan=>({status:'approved',operation:'sandbox-label-rehearsal',planKey:sandboxLabelApprovalKey(plan)});
 
-async function fixture(t, { alter, lostTrackingSave = false } = {}) {
+async function fixture(t, { alter, lostTrackingSave = false, lostOrderSave = false } = {}) {
   const path=await mkdtemp(join(tmpdir(),'p2g-sandbox-label-'));
   t.after(()=>rm(path,{recursive:true,force:true}));
-  const calls=[], trackingWrites=[];
+  const calls=[], trackingWrites=[], orderWrites=[];
   const claim=async key=>{
     try{const fd=await open(join(path,key),'wx');await fd.close();return true;}
     catch(error){if(error.code==='EEXIST')return false;throw error;}
@@ -66,9 +66,14 @@ async function fixture(t, { alter, lostTrackingSave = false } = {}) {
     return true;
   };
   const run=(plan=prepare(),approval=approve(plan))=>runSandboxLabelRehearsal({
-    plan,approval,claim,request,recordTracking,now:()=>at
+    plan,approval,claim,request,recordTracking,now:()=>at,
+    recordOrder:async receipt=>{
+      orderWrites.push(receipt);
+      if(lostOrderSave)throw new Error('Simulated lost acknowledgement after order save');
+      return true;
+    }
   });
-  return {run,calls,trackingWrites};
+  return {run,calls,trackingWrites,orderWrites};
 }
 
 test('one quote, exact approval, one sandbox-shaped payment, label and tracking for the same order',async t=>{
@@ -117,4 +122,12 @@ test('a lost tracking-save acknowledgement cannot buy or update fulfilment twice
   assert.equal((await f.run()).status,'already_claimed');
   assert.equal(f.calls.filter(call=>call.includes('paywithprepay')).length,1);
   assert.equal(f.trackingWrites.length,1);
+});
+
+test('a lost order receipt acknowledgement prevents payment and keeps the claim',async t=>{
+  const f=await fixture(t,{lostOrderSave:true});
+  assert.deepEqual(await f.run(),{status:'unconfirmed',stage:'record_order'});
+  assert.equal((await f.run()).status,'already_claimed');
+  assert.deepEqual(f.calls,['POST /api/orders']);
+  assert.equal(f.orderWrites[0].orderHash,orderHash);
 });

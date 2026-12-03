@@ -36,6 +36,16 @@ function totalsMatch(row, amount) {
     && Math.round(row.TotalPriceExVat*100) + Math.round(row.TotalVat*100) === Math.round(row.TotalPrice*100);
 }
 
+export function sandboxLabelPaymentVerified(bytes, receipt, started, now) {
+  const readback = parseResponse(bytes);
+  const paidLine = only(readback?.Items);
+  const paidTime = Date.parse(readback?.PaidDate);
+  return String(readback?.OrderId) === receipt.providerOrderId && String(paidLine?.Id) === receipt.providerOrderLineId
+    && paidLine?.Reference === receipt.orderId && paidLine?.Service === receipt.serviceCode
+    && Number.isFinite(paidTime) && paidTime >= Math.floor(started/1000)*1000 && paidTime <= now
+    && totalsMatch(readback,receipt.amount) && (readback.AdditionalCharges ?? 0) === 0;
+}
+
 function address(contact, postcode) {
   return {ContactName:contact,Email:'parcel-test@example.test',Phone:'07700900001',Property:'1',
     Street:'Synthetic Test Street',Town:'Synthetic Town',Postcode:postcode,CountryIsoCode:'GBR'};
@@ -51,9 +61,18 @@ function syntheticOrder(order, time) {
 
 export function sandboxLabelApprovalKey(plan) {return digest(plan);}
 
-// Unmounted rehearsal. Request and storage adapters are supplied by the test.
+export function sandboxLabelQuote(serviceCode) {
+  return {
+    Service:serviceCode,
+    CollectionAddress:{Country:'GBR',Postcode:'SW1A 1AA',VatStatus:'NotRegistered'},
+    DeliveryAddress:{Country:'GBR',Postcode:'M1 1AE',VatStatus:'NotRegistered'},
+    Parcels:[{Weight:0.25,Length:20,Width:10,Height:5,Value:12.30}]
+  };
+}
+
+// Unmounted rehearsal. The runner supplies request and storage adapters.
 // Provider response links, label data and payment hashes never reach the result.
-export async function runSandboxLabelRehearsal({plan, approval, claim, request, recordTracking, now = Date.now}) {
+export async function runSandboxLabelRehearsal({plan, approval, claim, request, recordOrder, recordTracking, now = Date.now}) {
   const started = now();
   if (plan?.mode !== 'synthetic-sandbox-label/v1' || typeof plan.requestId !== 'string' || !UUID.test(plan.requestId)
     || typeof plan.orderId !== 'string' || !/^synthetic-[a-z0-9-]{1,50}$/.test(plan.orderId) || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(plan.serviceCode)
@@ -73,13 +92,13 @@ export async function runSandboxLabelRehearsal({plan, approval, claim, request, 
     const time = now();
     if (!Number.isSafeInteger(time) || time < started || time >= plan.expiresAt) fail();
   };
-  const call = async (method, path, {query, body, limit} = {}) => {
+  const call = async (method, path, {query, body, limit, raw = false} = {}) => {
     check();
     const url = new URL('/api' + path,SANDBOX);
     url.search = new URLSearchParams(query ?? {}).toString();
     const bytes = await request({method,url:url.href,body});
     check();
-    return parseResponse(bytes,limit);
+    return raw ? bytes : parseResponse(bytes,limit);
   };
 
   try {
@@ -91,18 +110,21 @@ export async function runSandboxLabelRehearsal({plan, approval, claim, request, 
       || typeof line.Hash !== 'string' || !REFERENCE_HASH.test(line.Hash)
       || !totalsMatch(order,plan.amount)) fail();
 
+    stage = 'record_order';
+    const receipt = Object.freeze({
+      orderId:plan.orderId, providerOrderId:order.OrderId, providerOrderLineId:line.OrderLineId,
+      orderHash:order.Hash, lineHash:line.Hash, amount:plan.amount, serviceCode:plan.serviceCode,
+      started, approvalKey:approval.planKey
+    });
+    if (await recordOrder(receipt) !== true) fail();
+
     stage = 'pay';
     const paid = await call('POST','/orders/'+order.OrderId+'/paywithprepay',{query:{hash:order.Hash}});
     if (!Array.isArray(paid?.Links)) fail();
 
     stage = 'verify_payment';
-    const readback = await call('GET','/orders',{query:{orderId:order.OrderId,hash:order.Hash}});
-    const paidLine = only(readback?.Items);
-    const paidTime = Date.parse(readback?.PaidDate);
-    if (String(readback?.OrderId) !== order.OrderId || String(paidLine?.Id) !== line.OrderLineId
-      || paidLine?.Reference !== plan.orderId || paidLine?.Service !== plan.serviceCode
-      || !Number.isFinite(paidTime) || paidTime < Math.floor(started/1000)*1000 || paidTime > now()
-      || !totalsMatch(readback,plan.amount) || (readback.AdditionalCharges ?? 0) !== 0) fail();
+    const readback = await call('GET','/orders',{query:{orderId:order.OrderId,hash:order.Hash},raw:true});
+    if (!sandboxLabelPaymentVerified(readback,receipt,started,now())) fail();
 
     stage = 'label';
     const label = await call('GET','/labels/'+line.OrderLineId,{limit:1048576,query:{
@@ -122,9 +144,9 @@ export async function runSandboxLabelRehearsal({plan, approval, claim, request, 
 
     stage = 'record_tracking';
     check();
-    const receipt = Object.freeze({orderId:plan.orderId,providerOrderId:order.OrderId,providerOrderLineId:line.OrderLineId,trackingNumber});
-    if (await recordTracking(receipt) !== true) fail();
-    return {status:'completed',receipt};
+    const trackingReceipt = Object.freeze({orderId:plan.orderId,providerOrderId:order.OrderId,providerOrderLineId:line.OrderLineId,trackingNumber});
+    if (await recordTracking(trackingReceipt) !== true) fail();
+    return {status:'completed',receipt:trackingReceipt};
   } catch {
     // A transmitted write may have succeeded. Retain the claim and reconcile.
     return {status:'unconfirmed',stage};
