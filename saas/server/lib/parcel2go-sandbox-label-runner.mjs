@@ -98,6 +98,25 @@ async function sandboxToken(send, credentials, scope) {
   return response.access_token;
 }
 
+async function sandboxBalance(send, token) {
+  const response = metaStrictJson(await send('GET',new URL('/api/me/prepay/balance',origin),{token,limit:16384}));
+  if (typeof response?.Balance !== 'number' || !Number.isFinite(response.Balance)) throw failure();
+  return response.Balance;
+}
+
+// Preflight never calls a booking or payment endpoint.
+export async function checkParcel2GoSandboxPaymentAccess({credentials,requestImpl = httpsRequest}) {
+  let stage = 'payment_access';
+  try {
+    const send = sandboxTransport(requestImpl);
+    const token = await sandboxToken(send,credentials,'public-api payment');
+    stage = 'sandbox_balance';
+    return {status:'payment_access_verified',hasPrePayCredit:await sandboxBalance(send,token) > 0};
+  } catch {
+    return {status:'unconfirmed',stage};
+  }
+}
+
 // Isolated runner. The caller supplies sandbox credentials and an exact approval
 // after viewing the real sandbox quote. No application or Shopify mount.
 export async function runParcel2GoSandboxLabel({
@@ -123,9 +142,7 @@ export async function runParcel2GoSandboxLabel({
     stage = 'payment_access';
     const token = await sandboxToken(send,credentials,'public-api payment');
     stage = 'sandbox_balance';
-    const balance = metaStrictJson(await send('GET',new URL('/api/me/prepay/balance',origin),{token,limit:16384}));
-    if (typeof balance?.Balance !== 'number' || !Number.isFinite(balance.Balance)
-      || balance.Balance < Number(plan.amount)) return {status:'refused',stage};
+    if (await sandboxBalance(send,token) < Number(plan.amount)) return {status:'refused',stage};
 
     let phase = 0;
     const request = async ({method,url,body}) => {

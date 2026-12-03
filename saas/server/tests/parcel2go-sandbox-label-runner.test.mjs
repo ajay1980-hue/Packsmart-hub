@@ -6,7 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
 import test from 'node:test';
-import {checkParcel2GoSandboxPayment, runParcel2GoSandboxLabel} from '../lib/parcel2go-sandbox-label-runner.mjs';
+import {
+  checkParcel2GoSandboxPayment, checkParcel2GoSandboxPaymentAccess, runParcel2GoSandboxLabel
+} from '../lib/parcel2go-sandbox-label-runner.mjs';
 import {sandboxLabelApprovalKey} from '../lib/parcel2go-sandbox-label-rehearsal.mjs';
 
 const orderHash = 'syntheticOrderHash1234=';
@@ -85,8 +87,25 @@ async function fixture(t,{balance = 5, lostPayment = false, redirect = false, ba
     decipher.setAuthTag(bytes.subarray(12,28));
     return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]));
   }
-  return {run,calls,readReceipt,stateDirectory,check:() => checkParcel2GoSandboxPayment(options)};
+  return {
+    run,calls,readReceipt,stateDirectory,
+    check:() => checkParcel2GoSandboxPayment(options),
+    checkAccess:() => checkParcel2GoSandboxPaymentAccess(options)
+  };
 }
+
+test('payment access preflight uses only the token and balance endpoints',async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.checkAccess(),{status:'payment_access_verified',hasPrePayCredit:true});
+  assert.deepEqual(f.calls,['POST /auth/connect/token','GET /api/me/prepay/balance']);
+  assert.deepEqual(await readdir(f.stateDirectory),[]);
+});
+
+test('payment access preflight stops when the provider scope is not verified',async t => {
+  const f = await fixture(t,{badScope:true});
+  assert.deepEqual(await f.checkAccess(),{status:'unconfirmed',stage:'payment_access'});
+  assert.deepEqual(f.calls,['POST /auth/connect/token']);
+});
 
 test('native boundary runs a synthetic sandbox lifecycle and persists exactly one encrypted booking and tracking receipt',async t => {
   const f = await fixture(t);
