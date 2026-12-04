@@ -83,12 +83,17 @@ function sandboxTransport(requestImpl) {
   };
 }
 
-async function sandboxToken(send, credentials, scope) {
-  for (const field of ['clientId','clientSecret']) {
-    if (typeof credentials?.[field] !== 'string' || !/^[^\x00-\x20\x7f]{8,4096}$/.test(credentials[field])) throw failure();
-  }
+function credentialsForSandbox(credentials) {
+  const clientId = typeof credentials?.clientId === 'string' ? credentials.clientId.trim() : null;
+  const clientSecret = credentials?.clientSecret;
+  const valid = value => typeof value === 'string' && /^[^\x00-\x20\x7f]{8,4096}$/.test(value);
+  if (!valid(clientId) || !valid(clientSecret)) throw failure();
+  return {clientId,clientSecret};
+}
+
+async function sandboxToken(send, {clientId, clientSecret}, scope) {
   const body = new URLSearchParams({
-    grant_type:'client_credentials',client_id:credentials.clientId,client_secret:credentials.clientSecret,scope
+    grant_type:'client_credentials',client_id:clientId,client_secret:clientSecret,scope
   });
   const response = metaStrictJson(await send('POST',new URL('/auth/connect/token',origin),{body,form:true,limit:16384}));
   const granted = typeof response?.scope === 'string' ? response.scope.split(' ').sort().join(' ') : '';
@@ -106,10 +111,12 @@ async function sandboxBalance(send, token) {
 
 // Preflight never calls a booking or payment endpoint.
 export async function checkParcel2GoSandboxPaymentAccess({credentials,requestImpl = httpsRequest}) {
-  let stage = 'payment_access';
+  let stage = 'credential_configuration';
   try {
+    const configuredCredentials = credentialsForSandbox(credentials);
     const send = sandboxTransport(requestImpl);
-    const token = await sandboxToken(send,credentials,'public-api payment');
+    stage = 'payment_access';
+    const token = await sandboxToken(send,configuredCredentials,'public-api payment');
     stage = 'sandbox_balance';
     return {status:'payment_access_verified',hasPrePayCredit:await sandboxBalance(send,token) > 0};
   } catch {
@@ -127,10 +134,13 @@ export async function runParcel2GoSandboxLabel({
     if (typeof serviceCode !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(serviceCode)
       || typeof ceiling !== 'string' || !money.test(ceiling) || Number(ceiling) <= 0
       || typeof authorize !== 'function') throw failure();
+    stage = 'credential_configuration';
+    const configuredCredentials = credentialsForSandbox(credentials);
+    stage = 'preflight';
     const state = await createState(stateDirectory, stateKey);
     const send = sandboxTransport(requestImpl);
     stage = 'quote_access';
-    const quoteToken = await sandboxToken(send,credentials,'public-api');
+    const quoteToken = await sandboxToken(send,configuredCredentials,'public-api');
     stage = 'quote';
     const quoteBytes = await send('POST',new URL('/api/quotes',origin),{body:sandboxLabelQuote(serviceCode),token:quoteToken});
     const plan = prepareSandboxLabelRehearsal({requestId:randomUUID(),orderId,serviceCode,quoteBytes,now:now()});
@@ -140,7 +150,7 @@ export async function runParcel2GoSandboxLabel({
     if (approval?.status !== 'approved' || approval.operation !== 'sandbox-label-rehearsal'
       || approval.planKey !== sandboxLabelApprovalKey(plan) || now() >= plan.expiresAt) return {status:'refused',stage};
     stage = 'payment_access';
-    const token = await sandboxToken(send,credentials,'public-api payment');
+    const token = await sandboxToken(send,configuredCredentials,'public-api payment');
     stage = 'sandbox_balance';
     if (await sandboxBalance(send,token) < Number(plan.amount)) return {status:'refused',stage};
 
@@ -158,14 +168,16 @@ export async function runParcel2GoSandboxLabel({
 }
 
 export async function checkParcel2GoSandboxPayment({credentials,stateDirectory,stateKey,requestImpl = httpsRequest,now = Date.now}) {
-  let stage = 'read_order_receipt';
+  let stage = 'credential_configuration';
   try {
+    const configuredCredentials = credentialsForSandbox(credentials);
+    stage = 'read_order_receipt';
     const state = await createState(stateDirectory,stateKey);
     const order = await state.readOrder();
     if (order.orderId !== orderId) throw failure();
     stage = 'read_payment';
     const send = sandboxTransport(requestImpl);
-    const token = await sandboxToken(send,credentials,'public-api');
+    const token = await sandboxToken(send,configuredCredentials,'public-api');
     const url = new URL('/api/orders',origin);
     url.search = new URLSearchParams({orderId:order.providerOrderId,hash:order.orderHash}).toString();
     const bytes = await send('GET',url,{token});

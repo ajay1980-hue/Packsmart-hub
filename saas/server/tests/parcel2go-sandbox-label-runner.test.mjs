@@ -30,7 +30,10 @@ async function fixture(t,{balance = 5, lostPayment = false, redirect = false, ba
       calls.push(route);
       let result;
       if (route === 'POST /auth/connect/token') {
-        const scope = new URLSearchParams(body).get('scope');
+        const form = new URLSearchParams(body);
+        assert.equal(form.get('client_id'),'sandbox-fixture-id');
+        assert.equal(form.get('client_secret'),'sandbox-fixture-secret');
+        const scope = form.get('scope');
         const access_token = scope === 'public-api' ? 'sandbox.quote.token' : 'sandbox.payment.token';
         result = {scope:badScope ? 'unsafe' : scope,token_type:'Bearer',access_token};
       } else if (route === 'POST /api/quotes') {
@@ -90,7 +93,7 @@ async function fixture(t,{balance = 5, lostPayment = false, redirect = false, ba
   return {
     run,calls,readReceipt,stateDirectory,
     check:() => checkParcel2GoSandboxPayment(options),
-    checkAccess:() => checkParcel2GoSandboxPaymentAccess(options)
+    checkAccess:overrides => checkParcel2GoSandboxPaymentAccess({...options,...overrides})
   };
 }
 
@@ -105,6 +108,18 @@ test('payment access preflight stops when the provider scope is not verified',as
   const f = await fixture(t,{badScope:true});
   assert.deepEqual(await f.checkAccess(),{status:'unconfirmed',stage:'payment_access'});
   assert.deepEqual(f.calls,['POST /auth/connect/token']);
+});
+
+test('access preflight accepts clipboard whitespace around the ID and leaves the secret exact',async t => {
+  const f = await fixture(t);
+  const clientId = ' sandbox-fixture-id\n';
+  assert.deepEqual(await f.checkAccess({credentials:{clientId,clientSecret:'sandbox-fixture-secret'}}),
+    {status:'payment_access_verified',hasPrePayCredit:true});
+  const calls = [...f.calls];
+  assert.deepEqual(await f.checkAccess({credentials:{clientId,clientSecret:'sandbox-fixture-secret '}}),
+    {status:'unconfirmed',stage:'credential_configuration'});
+  assert.deepEqual(await f.checkAccess({credentials:{clientId}}),{status:'unconfirmed',stage:'credential_configuration'});
+  assert.deepEqual(f.calls,calls);
 });
 
 test('native boundary runs a synthetic sandbox lifecycle and persists exactly one encrypted booking and tracking receipt',async t => {
