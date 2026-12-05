@@ -35,9 +35,9 @@ const ASSETS = [
 const assetUrl = filename => new URL(`../../${filename}`, import.meta.url);
 const contentTag = bytes => `"sha256-${crypto.createHash('sha256').update(bytes).digest('hex')}"`;
 
-test('saved-brief styles have a new cache key while the application shell revalidates', async () => {
+test('Signal Board styles have a new cache key while the application shell revalidates', async () => {
   const html = await fs.readFile(assetUrl('index.html'), 'utf8');
-  assert.match(html, /href="\/styles\.css\?v=6\.15\.2-brief-history-v1"/);
+  assert.match(html, /href="\/styles\.css\?v=6\.15\.2-command-pulse-v1"/);
   assert.match(html, /src="\/brief-history-ui\.js\?v=6\.15\.2"/);
 });
 

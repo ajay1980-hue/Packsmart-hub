@@ -1233,6 +1233,111 @@
 
   }
 
+  const pulseCount = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const pulseNumber = new Intl.NumberFormat('en-GB');
+  const pulseTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+
+  function pulseLabel(value) {
+    return value === null ? 'Unavailable' : pulseNumber.format(value);
+  }
+
+  function pulseBars(target, title, rows, emptyMessage, partial) {
+    const known = rows.filter(row => row.count !== null);
+    if (!known.some(row => row.count > 0)) {
+      const message = !known.length ? emptyMessage :
+        'No orders are retained in the available counts. That does not mean there were no orders.';
+      const empty = document.createElement('p');
+      empty.className = 'pulse-empty';
+      empty.textContent = message;
+      target.replaceChildren(empty);
+      if (!rows.length) return;
+    } else target.replaceChildren();
+
+    const ceiling = Math.max(1, ...known.map(row => row.count));
+    const list = document.createElement('ul');
+    list.className = 'pulse-bar-list';
+    list.setAttribute('aria-label', title);
+    for (const row of rows) {
+      const item = document.createElement('li'), label = document.createElement('span'), value = document.createElement('strong');
+      label.className = 'pulse-bar-label';
+      label.textContent = row.label;
+      value.className = 'pulse-bar-value';
+      value.textContent = pulseLabel(row.count);
+
+      const ns = 'http://www.w3.org/2000/svg';
+      const bar = document.createElementNS(ns, 'svg');
+      bar.setAttribute('class', 'pulse-track');
+      bar.setAttribute('viewBox', '0 0 120 12');
+      bar.setAttribute('preserveAspectRatio', 'none');
+      bar.setAttribute('aria-hidden', 'true');
+      bar.setAttribute('focusable', 'false');
+      bar.dataset.signal = row.count === null ? 'unavailable' : row.count === 0 ? 'zero' : 'observed';
+      const bed = document.createElementNS(ns, 'rect');
+      bed.setAttribute('width', '120'); bed.setAttribute('height', '12');
+      bed.setAttribute('class', 'pulse-track-bed');
+      bar.append(bed);
+      if (row.count > 0) {
+        const fill = document.createElementNS(ns, 'rect');
+        fill.setAttribute('width', String(120 * (row.count / ceiling)));
+        fill.setAttribute('height', '12');
+        fill.setAttribute('class', 'pulse-track-fill');
+        bar.append(fill);
+      }
+      if (row.count === null) {
+        const gap = document.createElementNS(ns, 'path');
+        gap.setAttribute('class', 'pulse-track-missing');
+        gap.setAttribute('d', 'M1 6H119');
+        bar.append(gap);
+      } else {
+        const dividers = document.createElementNS(ns, 'path');
+        dividers.setAttribute('class', 'pulse-track-divider');
+        dividers.setAttribute('d', 'M12 0v12M24 0v12M36 0v12M48 0v12M60 0v12M72 0v12M84 0v12M96 0v12M108 0v12');
+        bar.append(dividers);
+      }
+      item.append(label, value, bar);
+      list.append(item);
+    }
+    target.append(list);
+    if (partial) {
+      const note = document.createElement('p');
+      note.className = 'pulse-caveat';
+      note.textContent = 'Some retained records could not be included. Counts may be incomplete.';
+      target.append(note);
+    }
+  }
+
+  function renderCommandPulse(dashboard) {
+    const snapshotAt = Date.parse(dashboard.generatedAt);
+    $('#command-pulse-snapshot').textContent = Number.isFinite(snapshotAt) ?
+      'Snapshot calculated ' + pulseTime.format(snapshotAt) + ' UTC · not a source sync' : 'Snapshot time unavailable';
+    for (const [id, raw] of [
+      ['#pulse-approvals', dashboard.pendingApprovals],
+      ['#pulse-connections', dashboard.integrationIssues],
+      ['#pulse-stock', dashboard.stockRisks]
+    ]) {
+      const value = $(id), count = pulseCount(raw);
+      value.textContent = pulseLabel(count);
+      value.closest('button').dataset.signal = count === null ? 'unavailable' : count > 0 ? 'attention' : 'clear';
+    }
+    const periods = [
+      { label: 'Today (UTC)', period: dashboard.today },
+      { label: 'Last 7 days', period: dashboard.last7d },
+      { label: 'Last 30 days', period: dashboard.last30d }
+    ];
+    const partial = ({ importedOrderEvidence: evidence } = {}) => evidence?.schema === 'imported-order-evidence/v1' &&
+      (evidence.completeness?.scanComplete === false || evidence.completeness?.eligibilityResolved === false);
+    pulseBars($('#pulse-order-chart'), 'Counts by reporting window',
+      periods.map(({label, period}) => ({ label, count: pulseCount(period?.orders) })),
+      'No retained-order counts are available yet.', periods.some(({ period }) => Boolean(period && partial(period))));
+    const channels = (Array.isArray(state.data.integrations) ? state.data.integrations : [])
+      .filter(item => ['commerce', 'marketplace', 'social-commerce'].includes(item?.kind) &&
+        (item.metrics30d?.orders > 0 || item.lastSyncAt || item.status === 'connected'))
+      .map(item => ({ label: item.name || statusLabel(item.id), count: pulseCount(item.metrics30d?.orders) }));
+    pulseBars($('#pulse-channel-chart'), 'Counts by channel', channels,
+      'No channel order counts are available yet. Check Connections for source status.',
+      Boolean(dashboard.last30d && partial(dashboard.last30d)));
+  }
+
   function renderOverview() {
     const dashboard = state.data.dashboard || {};
     const brief = state.data.brief || {};
@@ -1244,7 +1349,7 @@
     $('#command-posture').innerHTML = window.RunvaraUI.badge(state.session?.ownerWorkspace ? 'Automatic work paused' : state.data.autopilot?.enabled ? 'Autopilot on' : 'Autopilot paused','neutral') +
       window.RunvaraUI.badge(pendingApprovals ? pendingApprovals + (pendingApprovals === 1 ? ' approval waiting' : ' approvals waiting') : 'No approvals waiting', pendingApprovals ? 'warn' : 'good') +
       '<small>Protected actions still require owner approval before execution</small>';
-    renderHypergrowthCommand(); renderTrajectory(); renderOperationsStream();
+    renderCommandPulse(dashboard); renderHypergrowthCommand(); renderTrajectory(); renderOperationsStream();
     $('#brief-summary').textContent = brief.summary || 'No daily brief is available.';
     $('#brief-generated').textContent = brief.generatedAt ? 'Generated ' + date(brief.generatedAt) + ' · rules-based assessment' : '';
     $('#readiness-score').textContent = String(dashboard.readiness || 0) + '%';

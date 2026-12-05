@@ -1909,3 +1909,67 @@ button.analytics-table-row:hover { border-color:#3e779f; border-radius:9px; back
 #shopify-runtime-panel { min-width: 0; overflow-wrap: anywhere; }
 #shopify-runtime-panel .button-row { display: flex; flex-wrap: wrap; gap: .5rem; }
 #shopify-runtime-panel button { max-width: 100%; white-space: normal; }
+
+/* Command Centre signal board. Decorative channels never carry unique information:
+   each bar has a visible exact count and does not imply financial qualification. */
+.command-pulse {
+  min-width: 0; display: grid; gap: .9rem; padding: clamp(.9rem, 2.4vw, 1.45rem);
+  border: 1px solid #3b5b73; border-top-color: var(--blue); border-radius: var(--radius-lg);
+  background: radial-gradient(ellipse at top right, #193b5573, transparent 60%), #0d151f;
+  box-shadow: var(--shadow-panel), var(--glow-blue);
+}
+.pulse-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .4rem 1rem; }
+.command-pulse .eyebrow { margin: 0 0 .3rem; color: var(--blue); }
+.pulse-heading h2, .pulse-card h3 { margin: 0; line-height: 1.22; }
+.pulse-heading h2 { font-size: clamp(1.38rem, 2.6vw, 1.85rem); }
+.pulse-snapshot, .pulse-caption, .pulse-footnote, .pulse-caveat { margin: 0; color: var(--muted); font-size: .83rem; line-height: 1.45; }
+.pulse-questions, .pulse-charts { display: grid; gap: .67rem; }
+.pulse-questions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pulse-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pulse-question, .pulse-card {
+  min-width: 0; border: 1px solid #30475a; border-radius: var(--radius-md);
+  background: #111e2b; color: var(--text); text-align: left; overflow-wrap: anywhere;
+}
+.pulse-question {
+  display: grid; gap: .15rem; min-height: 44px; padding: .72rem .8rem;
+  border-inline-start: 3px solid #557b99;
+}
+.pulse-question[data-signal="attention"] { border-inline-start-color: var(--gold); }
+.pulse-question:hover { border-top-color: var(--blue); background: #182a3a; }
+.pulse-question:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.pulse-question-label { font-size: .84rem; font-weight: 680; color: var(--silver); }
+.pulse-question > strong { font-size: clamp(1.25rem, 2.5vw, 1.72rem); color: var(--blue); font-variant-numeric: tabular-nums; line-height: 1.25; }
+.pulse-question[data-signal="attention"] > strong { color: var(--gold-light); }
+.pulse-question[data-signal="unavailable"] > strong { color: var(--muted); font-size: 1rem; }
+.pulse-question small { color: var(--muted); line-height: 1.35; }
+.pulse-card { padding: .9rem; }
+.pulse-card h3 { font-size: 1.08rem; }
+.pulse-caption { margin: .35rem 0 .55rem; }
+.pulse-bar-list { list-style: none; display: grid; gap: .62rem; margin: 0; padding: 0; }
+.pulse-bar-list > li { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .24rem .65rem; }
+.pulse-bar-label { color: var(--silver); font-size: .84rem; }
+.pulse-bar-value { color: var(--text); line-height: 1.2; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.pulse-track { grid-column: 1 / -1; width: 100%; height: .65rem; overflow: visible; border: 1px solid #456278; }
+.pulse-track-bed { fill: #1b3041; }
+.pulse-track-fill { fill: var(--cyan); filter: drop-shadow(0 0 2px #61e2fd80); }
+.pulse-track-divider { stroke: #0d1c2b; stroke-width: 1.1px; vector-effect: non-scaling-stroke; }
+.pulse-track-missing { fill: none; stroke: var(--muted); stroke-width: 1px; vector-effect: non-scaling-stroke; stroke-dasharray: 6 6; }
+.pulse-empty, .pulse-caveat { margin: .5rem 0; }
+.pulse-empty { font-size: .84rem; color: var(--silver); padding: .5rem; border: 1px dashed #557b99; border-radius: var(--radius-sm); }
+.pulse-caveat { color: var(--gold-light); }
+@media (max-width: 840px) { .pulse-charts { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .pulse-questions { grid-template-columns: minmax(0, 1fr); }
+  .pulse-question { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .25rem .6rem; }
+  .pulse-question small { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .command-pulse *, #view-overview { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  .pulse-track { border-color: CanvasText; }
+  .pulse-track-bed { fill: Canvas; }
+  .pulse-track-fill { fill: Highlight; filter: none; }
+  .pulse-track-divider { stroke: Canvas; }
+  .pulse-track-missing { stroke: CanvasText; }
+}
