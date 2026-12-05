@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark">
   <title>Runvara — Business Command Centre</title>
   <link rel="icon" href="/favicon.svg?v=6.15.2" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=6.15.2-brief-history-v1">
+  <link rel="stylesheet" href="/styles.css?v=6.15.2-command-pulse-v1">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -106,6 +106,37 @@
         </article>
         <article id="attention-queue" class="card attention-queue" aria-live="polite"></article>
         </div>
+
+        <section class="command-pulse" aria-labelledby="command-pulse-title">
+          <header class="pulse-heading">
+            <div><p class="eyebrow">RUNVARA / SIGNAL BOARD</p><h2 id="command-pulse-title">Business at a glance</h2></div>
+            <p id="command-pulse-snapshot" class="pulse-snapshot">Waiting for saved workspace data</p>
+          </header>
+          <div class="pulse-questions" role="group" aria-label="Priority checks">
+            <button type="button" class="pulse-question" data-view-link="approvals" data-target-filter="pending">
+              <span class="pulse-question-label">Approvals to decide</span><strong id="pulse-approvals">—</strong><small>Open the approval queue <span aria-hidden="true">↗</span></small>
+            </button>
+            <button type="button" class="pulse-question" data-view-link="channels" data-target-filter="issues">
+              <span class="pulse-question-label">Connection issues</span><strong id="pulse-connections">—</strong><small>Review connections <span aria-hidden="true">↗</span></small>
+            </button>
+            <button type="button" class="pulse-question" data-view-link="profit" data-target-filter="low-stock">
+              <span class="pulse-question-label">Catalogue stock risks</span><strong id="pulse-stock">—</strong><small>Review low stock <span aria-hidden="true">↗</span></small>
+            </button>
+          </div>
+          <div class="pulse-charts">
+            <article class="pulse-card" aria-labelledby="pulse-period-title">
+              <p class="eyebrow">01 / REPORTING WINDOWS</p><h3 id="pulse-period-title">Retained orders</h3>
+              <p class="pulse-caption">These periods overlap. They show counts, not a sales trend.</p>
+              <div id="pulse-order-chart"></div>
+            </article>
+            <article class="pulse-card" aria-labelledby="pulse-channel-title">
+              <p class="eyebrow">02 / CHANNEL RECORDS</p><h3 id="pulse-channel-title">Orders by channel</h3>
+              <p class="pulse-caption">Retained order counts over the last 30 UTC days.</p>
+              <div id="pulse-channel-chart"></div>
+            </article>
+          </div>
+          <p class="pulse-footnote">Source coverage is unverified. Counts are not proof of total orders or sales across your business.</p>
+        </section>
 
         <section class="hypergrowth-command" aria-labelledby="hypergrowth-title">
           <div class="section-head hypergrowth-head"><div><p class="eyebrow">RUNVARA / HYPERGROWTH COMMAND</p><h2 id="hypergrowth-title">Profitable next actions. Verified impact.</h2><p class="muted">One evidence-led view across Business State, Opportunity Engine, Growth Council and Runvara Impact.</p></div><span id="hypergrowth-evidence-badge" class="tag neutral">Evidence first</span></div>
@@ -684,6 +715,6 @@
   <script src="/maintenance-approval-ui.js?v=pilot-v1"></script>
   <script src="/maintenance-creative-ui.js?v=creative-pilot-v1"></script>
   <script src="/creative-allowance-ui.js?v=allowance-v1"></script>
-  <script src="/app.js?v=6.15.2"></script>
+  <script src="/app.js?v=6.15.2-command-pulse-v1"></script>
 </body>
 </html>
