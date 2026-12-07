@@ -7,17 +7,30 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
-import {createImprovementQueue} from '../lib/improvement-queue.mjs';
 import {createSessionToken} from '../lib/security.mjs';
 import {memoryFixtures,retainedOrder} from './business-memory-fixtures.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'runvara-improvements-'));
 const file=path.join(dir,'state.json'), secret=randomBytes(32).toString('hex');
 const store=createStore({NODE_ENV:'test',SAAS_STATE_FILE:file});
-createImprovementQueue({store});
 const tenants=['fixture-packsmart','fixture-second'], tokens=[], violations=[];
-const event=(status,n)=>({status,at:new Date(Date.UTC(2026,11,1,12,n)).toISOString()});
-let child,browser,base;
+let child,browser,base,commandId=0;
+async function dispatch(index,status,type='dispatch'){
+  const requestId='fixture-'+(++commandId);
+  const result=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{child.off('message',receive);reject(Error('Fixture write timeout'));},15000);
+    const receive=message=>{if(message?.type==='fixture-result'&&message.requestId===requestId){clearTimeout(timer);child.off('message',receive);resolve(message);}};
+    child.on('message',receive);child.send({type,requestId,workspaceId:tenants[index],...(status?{status}:{})});
+  });
+  assert.equal(result.error,undefined);assert.equal(result.workspaceId,tenants[index]);
+  assert.equal(result.findingSchema,'dispatch-improvement-findings/v1');assert.equal(result.findingWorkspaceId,tenants[index]);
+  assert.ok(Number.isInteger(result.historyLength));return result;
+}
+function findings(state,workspaceId){
+  const envelope=state.improvementFindings;
+  assert.equal(envelope.schema,'dispatch-improvement-findings/v1');assert.equal(envelope.workspaceId,workspaceId);
+  assert.ok(Array.isArray(envelope.items));return envelope.items;
+}
 async function start(){
   child=fork(new URL('./improvement-server-fixture.mjs',import.meta.url),[file,secret],{stdio:['ignore','ignore','inherit','ipc']});
   child.on('message',m=>{if(m.providerCall)violations.push('provider');});
@@ -28,12 +41,13 @@ async function stop(){const exited=once(child,'exit');child.send('stop');await e
 async function open(index){
   const ctx=await browser.newContext();
   await ctx.addCookies([{name:'packsmart_session',value:tokens[index],url:base,httpOnly:true,sameSite:'Strict'}]);
-  const page=await ctx.newPage();
+  const page=await ctx.newPage();page.on('pageerror',error=>violations.push('page-error '+error.message));
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url());
-    if(url.origin!==base||(req.method()!=='GET'&&!['/api/improvements/review','/api/improvements/approve','/api/improvements/dismiss'].includes(url.pathname))){
+    if(url.origin!==base||(req.method()!=='GET'&&!(req.method()==='POST'&&['/api/improvements/review','/api/improvements/approve','/api/improvements/dismiss'].includes(url.pathname)))){
       violations.push(req.method()+' '+url.pathname);return route.abort();
     }
+    if(index===1&&['/api/bootstrap','/api/improvements'].includes(url.pathname))return route.continue({headers:{...req.headers(),'x-workspace-id':tenants[0]}});
     return route.continue();
   });
   await page.goto(base,{waitUntil:'networkidle'});
@@ -41,21 +55,34 @@ async function open(index){
 }
 const list=page=>page.evaluate(async()=>{const res=await fetch('/api/improvements');if(!res.ok)throw Error('Queue '+res.status);return res.json();});
 try{
-  for(const [i,id] of tenants.entries()){
+  for(const id of tenants){
     const s=seedWorkspaceState({},{workspaceId:id,email:id+'@example.test',passwordHash:'fixture-only'});
-    const history=i?[event('FAILED',1),event('IN PROGRESS',2)]:[event('COMPLETED',1),event('IN PROGRESS',2),event('IN PROGRESS',2),event('COMPLETED',3),event('IN PROGRESS',4)];
-    s.workRecords=[{id:'same-dispatch-job',workspaceId:id,source:'dispatch',status:'IN PROGRESS',history,title:'private-customer@example.test'}];
+    s.workRecords=[];
     const f=memoryFixtures(id,Date.now());
     s.businessMemory={schema:'runvara-business-memory/v1',entries:[f.rule,f.promise,f.label,f.paid,f.test]};
     s.orders=[retainedOrder('paid-order')];
     await store.save(id,s);
     tokens.push(createSessionToken({workspaceId:id,userId:s.users[0].id,email:s.users[0].email,role:'owner',sessionVersion:1},secret));
   }
-  const committed = await store.readAll();
-  assert.equal(committed[tenants[0]].improvementFindings.length,1);
-  assert.deepEqual(committed[tenants[1]].improvementFindings,[]);
-  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true,args:['--no-sandbox']});
+  const seeded=await store.readAll();
+  for(const id of tenants){assert.deepEqual(seeded[id].workRecords,[]);assert.deepEqual(findings(seeded[id],id),[]);}
   await start();
+  assert.equal((await dispatch(0,'COMPLETED')).findingCount,0);
+  assert.equal((await dispatch(0,'IN PROGRESS')).findingCount,0);
+  assert.equal((await dispatch(0,null,'replay-last-event')).findingCount,0);
+  assert.equal((await dispatch(0,'COMPLETED')).findingCount,0);
+  assert.equal((await dispatch(0,'IN PROGRESS')).findingCount,1);
+  assert.equal((await dispatch(1,'FAILED')).findingCount,0);
+  assert.equal((await dispatch(1,'IN PROGRESS')).findingCount,0);
+  // These committed findings predate every browser visit and queue read. The
+  // parent only seeded empty records; all dispatch events use the child's store.
+  const committed=await store.readAll();
+  assert.equal(findings(committed[tenants[0]],tenants[0]).length,1);
+  assert.deepEqual(findings(committed[tenants[1]],tenants[1]),[]);
+  const firstFindings=structuredClone(committed[tenants[0]].improvementFindings);
+  assert.equal((await dispatch(0,null,'replay-last-event')).findingCount,1);
+  assert.deepEqual((await store.get(tenants[0])).improvementFindings,firstFindings,'duplicate committed event cannot create a second finding');
+  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true,args:['--no-sandbox']});
   const primary=await open(0), other=await open(1);
   // Existing dashboard bootstrap materializes the daily brief on first visit.
   // Snapshot both signed-in workspaces immediately before any improvement interaction.
@@ -82,21 +109,33 @@ try{
   await primary.locator('[data-improvement-action="approve"]').click();
   await primary.locator('[data-improvement-action="copy"]').waitFor({state:'visible'});
   await stop();await start();
-  const recovered=await open(0);
+  const recovered=await open(0),recoveredOther=await open(1);
+  assert.equal((await list(recoveredOther)).items.length,0,'retry-only tenant stays isolated after restart');
+  const persistedAfterRestart=await store.readAll();
+  assert.equal(findings(persistedAfterRestart[tenants[0]],tenants[0]).length,1);
+  assert.deepEqual(findings(persistedAfterRestart[tenants[1]],tenants[1]),[]);
   assert.equal((await list(recovered)).items[0].status,'approved');
   assert.deepEqual(await memory(recovered),initialMemory);
   const after=await store.readAll();
   function businessState({_revision,improvementReviewAudit,...state}){return state;}
   for(const id of tenants)assert.deepEqual(businessState(after[id]),businessState(before[id]),id);
   assert.deepEqual(violations,[]);
-  const updated=await store.get(tenants[0]);
-  updated.workRecords[0].history.push(event('COMPLETED',5),event('IN PROGRESS',6));
-  await store.save(tenants[0],updated);
+  const unchangedOther=await store.get(tenants[1]);
+  assert.equal((await dispatch(0,'COMPLETED')).findingCount,1);
+  assert.equal((await dispatch(0,'IN PROGRESS')).findingCount,1);
+  const changedBeforeRead=await store.get(tenants[0]);
+  assert.notDeepEqual(changedBeforeRead.improvementFindings,firstFindings,'new event and revised finding commit before queue read');
+  const invalidated=changedBeforeRead.improvementReviewAudit.events.findLast(event=>event.action==='invalidated');
+  assert.ok(invalidated,'stale approval invalidation must already be committed before queue read');
+  assert.equal(invalidated.id,queue.items[0].id);assert.equal(invalidated.version,queue.items[0].version);
+  assert.equal(invalidated.workspaceId,tenants[0]);assert.equal(invalidated.actorUserId,'system');
+  assert.deepEqual(await store.get(tenants[1]),unchangedOther,'primary event cannot alter the other workspace');
   const revised=(await list(recovered)).items[0];
   assert.notEqual(revised.version,queue.items[0].version);
   assert.notEqual(revised.status,'approved');
   assert.ok([404,409].includes(await decide(recovered,'approve',queue.items[0])));
-  console.log('PASS: one grouped dispatch brief, owner review retained across restart, retry-only workspace empty, original job and business records preserved.');
+  assert.deepEqual(violations,[]);
+  console.log('PASS: existing dispatch writer commits inside the running local server before any queue read; versioned workspace-bound findings; exact duplicate event remains one grouped brief; owner review survives child-process restart; retry-only second workspace and forged workspace header stay isolated; new committed event invalidates stale approval before queue read; original business-memory/order records preserved. Test-only IPC, no product route added. 0 provider calls, 0 external requests, 0 unapproved browser mutations.');
 }finally{
   await browser?.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

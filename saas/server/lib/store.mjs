@@ -1,3 +1,4 @@
+import {prepareImprovementSnapshot} from './improvement-transactions.mjs';
 import crypto from 'node:crypto';
 import { PUBLIC_SUPPORT_WORKSPACE, SUPPORT_READ_MAX_BYTES, supportOrderProjection, supportUnavailable } from './customer-support.mjs';
 import { supportBundleProductProjection } from './support-product-facts.mjs';
@@ -511,7 +512,7 @@ class FileStore {
     return supportBundleProductProjection(workspaceId,state.products,sku,{context:supportBundleContextFromState(state)});
   }
 
-  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit } = {}) {
+  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, improvementDecision } = {}) {
     if (beforeEffects !== undefined) throw Object.assign(new Error('Pre-effect guards require Supabase persistence'), { code: 'PERSISTENCE_GUARD_UNAVAILABLE', status: 503 });
     if (protectedMetaCommit !== undefined) throw metaReceiptError('UNAVAILABLE', 503);
     if (protectedOrderRecovery !== undefined) throw orderRecoveryError('UNAVAILABLE', 503);
@@ -537,10 +538,10 @@ class FileStore {
         if (observer === undefined) delete upgraded.integrationStatus.meta.containerObserver;
         else upgraded.integrationStatus.meta.containerObserver = structuredClone(observer);
       }
-      if (this.prepareImprovementSnapshot) this.prepareImprovementSnapshot(upgraded, existing);
-      else delete upgraded.improvementFindings;
-      all[workspaceId] = upgraded;
       assertCurrent(upgraded);
+      assertWorkspace(workspaceId, upgraded);
+      prepareImprovementSnapshot(this, workspaceId, upgraded, existing, improvementDecision);
+      all[workspaceId] = upgraded;
       await writeLocalFile(this, all, () => assertCurrent(upgraded));
       state._revision = upgraded._revision;
       markPersisted(state);

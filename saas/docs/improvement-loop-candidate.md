@@ -12,7 +12,7 @@ Two completed-to-open transitions for the same dispatch work record produced one
 
 Detection reads structured dispatch work history. The production dispatch writer's coverage of these transitions and authenticated hosted staging remain unverified. Missing or contradictory history yields insufficient evidence to raise this finding. Automatic delivery is disabled. Software changes, merges and deployments have separate authorization.
 
-To disable the loop in a rehearsal, omit improvementLoopRehearsal and restart the local service. Preserve the workspace snapshot and improvementReviewAudit. For a code rollback, revert the improvement-loop commit on the isolated branch and rerun the existing brain acceptance harness. This retains the independent brain change in 130a98b.
+To close the owner queue in a rehearsal, omit improvementLoopRehearsal and restart the local service. Preserve the workspace snapshot and improvementReviewAudit. For a code rollback, revert the improvement-loop commit on the isolated branch and rerun the existing brain acceptance harness. This retains the independent brain change in 130a98b.
 
 7 December follow-up: each new history entry records its source when known.
 Updates inherit the previous source when omitted. Only a transition between two
@@ -25,11 +25,38 @@ Updates match prior rows within the workspace. Conflicting duplicate timestamps,
 out-of-order observations and explicit non-dispatch sources in the active window
 suppress the finding. Exact duplicate deliveries do not add cycles.
 
-In the event-driven local rehearsal, the FileStore transaction derives the
-evidence and brief when work history changes and commits both alongside the
-history. Invalidations of existing decisions are recorded in the same commit.
-Older snapshots use read-time detection until their next rehearsal save.
-A failed pre-commit save leaves the previous snapshot intact. The synthetic
-recovery test reopens the store, replays the source and verifies one finding.
-The signed-in browser fixture checks both persisted queues before opening a
-browser. Roll back this stage by reverting its commit and restarting locally.
+Every local FileStore save maintains the dispatch finding snapshot within the
+same revision check and file replacement as the work history. The owner queue
+can be enabled independently. Ordinary writers can update source records;
+the store owns derived briefs and the approval journal.
+
+The snapshot records the workspace, generator version and finding rows. Only
+rows regenerated from the same workspace history and generator can be reused.
+After a process restart, the first lookup regenerates the rows. Malformed,
+legacy or foreign cache entries are rebuilt from retained work records.
+
+For a local rollback, close the improvement queue before reverting the code.
+Retain the journal and work history. Keep the older queue closed on these
+files: the preceding build expects an unversioned array and can revive a stale
+approval after a bare writer restores earlier work history. Resume owner
+review with a compatible build. Hosted staging and production dispatch writes
+are outside this rehearsal.
+
+Opening or saving a legacy snapshot with an active decision requires fresh
+review. Earlier writers could have removed and restored matching evidence
+without recording the intervening change. The previous decision stays in the
+journal, followed by a system invalidation. Invalidation is bound to the
+finding, version and brief digest and uses one timestamp per transaction.
+
+Owner decisions retain the 2,000-event and 2 MiB admission limits. A full
+journal can still accept a mandatory invalidation for each active decision.
+The reader permits at most 4,000 events and 4 MiB including that reserve.
+Subsequent owner decisions return IMPROVEMENT_AUDIT_FULL. There is no automatic
+rotation. A corrupt journal is preserved for investigation; it closes review
+for that workspace while ordinary dispatch history can still be saved.
+
+The two-workspace Chromium rehearsal drives the actual feedback queue over
+HTTP. The test injects synthetic dispatch updates through test-only IPC into
+the running server, using its ordinary recordWork and FileStore.save path. It
+checks the committed snapshot before opening the browser and the committed
+invalidation before refreshing the queue after a restart.
