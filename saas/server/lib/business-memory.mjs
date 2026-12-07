@@ -1,5 +1,5 @@
 // Local qualification of one journal inside the existing FileStore workspace.
-// No HTTP ingestion, production issuer, provider calls or execution permissions.
+// No provider ingestion, production issuer, provider calls or execution permissions.
 import {createHash} from 'node:crypto';
 import {isLocalFileStore} from './store.mjs';
 import {evidenceInWorkspace} from './business-evidence-scope.mjs';
@@ -13,6 +13,11 @@ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
   Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const hash=x=>createHash('sha256').update(JSON.stringify(canonical(x))).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const exact=(x,names)=>x&&typeof x==='object'&&!Array.isArray(x)&&
+  Object.keys(x).length===names.length&&names.every(k=>Object.hasOwn(x,k));
+const auditFor=(session,operation,targetId,targetVersion)=>({actorUserId:session.userId,actorRole:'owner',
+  sessionVersion:session.sessionVersion,operation,targetId,targetVersion});
 const fields={
   stock:['sku','locationId','sourceKind','authorRole','quantity','unit','inventoryBasis','coverage','assignee','dueAt','status'],
   payment:['provider','account','orderId','transactionId','mode','status','amountPence','currency','paidAt'],
@@ -41,7 +46,7 @@ function owner(state,session){
   if(matches.length!==1||u.role!=='owner'||u.active!==true||u.passwordChangeRequired||u.sessionVersion!==session.sessionVersion) fail('MEMORY_OWNER_REQUIRED');
 }
 function validate(row,w,now){
-  const allowed=['id','workspaceId','kind','subject','observedAt','receivedAt','expiresAt','supersedes','certainty','sourceRef','sourceKind','value'];
+  const allowed=['id','workspaceId','kind','subject','observedAt','receivedAt','expiresAt','supersedes','certainty','sourceRef','sourceKind','value','audit'];
   if(!row||Object.keys(row).some(k=>!allowed.includes(k))||row.workspaceId!==w||!evidenceInWorkspace(row,w)||
     ![row.id,row.subject,row.sourceRef].every(key)||!Object.hasOwn(fields,row.kind)||!sources[row.kind].includes(row.sourceKind)||
     !time(now)||!time(row.observedAt)||!time(row.receivedAt)||row.observedAt>row.receivedAt||row.receivedAt>now||
@@ -65,6 +70,16 @@ function validate(row,w,now){
   if(row.kind==='promise'&&(!time(v.dueAt)||v.dueAt<row.observedAt)||row.kind==='label'&&(!time(v.bookedAt)||v.bookedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='payment'&&(!time(v.paidAt)||v.paidAt>row.observedAt)||row.kind==='attribution'&&(!time(v.actionAt)||!time(v.linkedAt)||v.actionAt>v.linkedAt||v.linkedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='rule'&&!['review_shipping','review_pricing','review_process'].includes(v.code)) fail('MEMORY_VALUE_INVALID');
+  if(row.audit!==undefined){
+    const a=row.audit;
+    if(!exact(a,['actorUserId','actorRole','sessionVersion','operation','targetId','targetVersion'])||
+      !key(a.actorUserId)||a.actorRole!=='owner'||!Number.isSafeInteger(a.sessionVersion)||a.sessionVersion<0||
+      !key(a.targetId)||!digest(a.targetVersion)||
+      row.certainty!=='verified'||row.observedAt!==row.receivedAt||
+      !(row.kind==='rule'&&a.operation==='correct_rule'&&a.targetId===row.supersedes&&row.sourceRef==='local-owner-correction'||
+        row.kind==='prompt'&&a.operation==='acknowledge'&&a.targetId===v.actionId&&a.targetVersion===v.version&&
+        row.subject===v.actionId&&row.sourceRef==='local-owner-review'&&row.expiresAt===null&&row.supersedes===null))fail('MEMORY_AUDIT_INVALID');
+  }
   if(row.kind==='order_observation'&&(row.certainty!=='uncertain'||v.provider!=='shopify'||
     ![v.identity,v.collection].every(x=>/^[a-f0-9]{64}$/.test(x))||
     row.subject!==(v.identity===v.collection?'shopify-source-review':'shopify:'+v.identity)||
@@ -111,7 +126,8 @@ export function projectBusinessMemory(state,now){
   const ids=new Map();
   for(const row of j.entries){
     validate(row,w,now);
-    if(ids.has(row.id)||row.supersedes&&!correctionValid(row,ids.get(row.supersedes)))fail('MEMORY_HISTORY_INVALID');
+    if(ids.has(row.id)||row.supersedes&&!correctionValid(row,ids.get(row.supersedes))||
+      row.audit?.operation==='correct_rule'&&row.audit.targetVersion!==hash(ids.get(row.supersedes)))fail('MEMORY_HISTORY_INVALID');
     ids.set(row.id,row);
     if(!groups.has(topic(row)))groups.set(topic(row),[]);groups.get(topic(row)).push(row);
   }
@@ -185,13 +201,17 @@ export function projectBusinessMemory(state,now){
   return {schema:'business-memory-display/v1',mode:'local_synthetic',coverage:'recorded_evidence_only',actions:unique,completed,
     marketing:{observedPaid:marketing.genuinePaid,testOrdersExcluded:marketing.testOrdersExcluded,unknownAttribution:marketing.unknownAttribution,
       actionLinkedNotCausal:marketing.linkedOrders,conflictingOrdersExcluded:marketing.conflicts,descriptiveOnly:true},
+    ownerControls:{schema:'business-memory-owner-controls/v1',rules:current('rule').map(r=>({id:r.id,version:hash(r),subject:r.subject,value:structuredClone(r.value)}))},
+    reviews:j.entries.filter(r=>r.kind==='prompt'&&r.audit).map(r=>({id:r.id,actionId:r.value.actionId,version:r.value.version,
+      urgency:r.value.urgency,observedAt:r.observedAt,audit:structuredClone(r.audit)})),
     history:j.entries.filter(r=>r.kind!=='prompt').map(r=>({id:r.id,kind:r.kind,subject:r.subject,source:r.sourceRef,observedAt:r.observedAt,summary:historySummary(r),
-      status:j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status})),externalWrites:false};
+      status:j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status,...(r.audit?{audit:structuredClone(r.audit)}:{})})),externalWrites:false};
 }
 
 export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEnabled}={}){
   if(!isLocalFileStore(store)||env?.NODE_ENV!=='test'||env.SUPABASE_URL||env.SUPABASE_SERVICE_ROLE_KEY||schedulerEnabled!==false||agentOpsEnabled!==false) fail('MEMORY_LOCAL_ONLY');
   async function change(session,fn){
+    if(!session||!key(session.workspaceId)||!key(session.userId))fail('MEMORY_SCOPE_DENIED');
     for(let attempt=0;attempt<4;attempt++){
       const state=await store.get(session.workspaceId);owner(state,session);
       const j=structuredClone(journal(state)),value=fn(j,state);
@@ -204,6 +224,7 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
   }
   return Object.freeze({
     async append(session,input,now){
+      if(input&&Object.hasOwn(input,'audit'))fail('MEMORY_RECORD_INVALID');
       const row=validate(input,session.workspaceId,now);if(['prompt','order_observation'].includes(row.kind))fail('MEMORY_RECORD_INVALID');
       return change(session,j=>{
         const duplicate=j.entries.find(r=>r.id===row.id);
@@ -240,15 +261,36 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
       });
     },
     async read(session,now){const s=await store.get(session.workspaceId);owner(s,session);return projectBusinessMemory(s,now);},
+    async correctRule(session,input,now){
+      if(!exact(input,['ruleId','version','value'])||!key(input.ruleId)||!digest(input.version)||
+        !exact(input.value,['code','owner','dueAt'])||!time(now)||now>=253402300799999)fail('MEMORY_RECORD_INVALID');
+      const value=structuredClone(input.value),ruleId=input.ruleId,version=input.version;
+      if(!['review_shipping','review_pricing','review_process'].includes(value.code)||!key(value.owner)||
+        !time(value.dueAt)||value.dueAt>=253402300799999)fail('MEMORY_VALUE_INVALID');
+      return change(session,(j,state)=>{
+        const rule=projectBusinessMemory(state,now).ownerControls.rules.find(r=>r.id===ruleId&&r.version===version);
+        if(!rule)fail('MEMORY_CORRECTION_CONFLICT');
+        if(hash(rule.value)===hash(value))return false;
+        const old=j.entries.find(r=>r.id===ruleId);
+        if(now<=old.observedAt)fail('MEMORY_CORRECTION_INVALID');
+        const row=validate({id:'rule_correction_'+hash([session.workspaceId,ruleId,version,value]),workspaceId:session.workspaceId,
+          kind:'rule',subject:old.subject,observedAt:now,receivedAt:now,expiresAt:old.expiresAt,supersedes:old.id,
+          certainty:'verified',sourceRef:'local-owner-correction',sourceKind:'verified_owner_decision',value,
+          audit:auditFor(session,'correct_rule',old.id,version)},session.workspaceId,now);
+        j.entries.push(row);return true;
+      });
+    },
     async acknowledge(session,{actionId,version,urgency},now){
+      if(!digest(actionId)||!digest(version)||!['review','overdue','due_soon','upcoming'].includes(urgency)||
+        !time(now)||now>=253402300799999)fail('MEMORY_RECORD_INVALID');
       return change(session,(j,state)=>{
         const p=projectBusinessMemory(state,now),a=p.actions.find(x=>x.actionId===actionId&&x.version===version&&x.urgency===urgency);
         if(!a||!a.promptDue)return false;
         const id='ack_'+hash([actionId,version,urgency]);
         if(j.entries.some(r=>r.id===id))return false;
-        j.entries.push({id,workspaceId:session.workspaceId,kind:'prompt',subject:actionId,observedAt:now,receivedAt:now,
+        j.entries.push(validate({id,workspaceId:session.workspaceId,kind:'prompt',subject:actionId,observedAt:now,receivedAt:now,
           expiresAt:null,supersedes:null,certainty:'verified',sourceRef:'local-owner-review',sourceKind:'local_prompt_acknowledgement',
-          value:{actionId,version,urgency}});return true;
+          value:{actionId,version,urgency},audit:auditFor(session,'acknowledge',actionId,version)},session.workspaceId,now));return true;
       });
     }
   });

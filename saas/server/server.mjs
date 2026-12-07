@@ -47,7 +47,7 @@ import {
   onboardingState
 } from './lib/operations.mjs';
 import { addAudit, createStore, getOrSeed, seedWorkspaceState, isLocalFileStore } from './lib/store.mjs';
-import { projectBusinessMemory } from './lib/business-memory.mjs';
+import { createLocalBusinessMemory, projectBusinessMemory } from './lib/business-memory.mjs';
 import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs';
 import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
 import { configureAutopilot, controlSnapshot, detectExceptions, detectOpportunities, ensureControl, governedApproval, modifyApproval, putDecision, requestOpportunityApproval, setExceptionStatus } from './lib/control.mjs';
@@ -421,9 +421,13 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
        (stockMemoryRehearsal !== null && typeof stockMemoryRehearsal !== 'function'))) {
     throw new Error('Dispatch memory requires a local test fixture');
   }
+  const localBusinessMemory = businessMemoryRehearsal ? createLocalBusinessMemory({
+    store, env, schedulerEnabled: options.schedulerEnabled, agentOpsEnabled: options.agentOpsEnabled
+  }) : null;
   function withRehearsalMemory(payload, auth, req) {
     if ((!dispatchMemoryRehearsal && !stockMemoryRehearsal && !businessMemoryRehearsal) || auth.user.role !== 'owner' ||
-      auth.user.passwordChangeRequired || auth.state.workspace.id !== auth.session.workspaceId ||
+      auth.user.active !== true || auth.state.users.filter(user => user.id === auth.session.sub).length !== 1 ||
+      Number(auth.user.sessionVersion || 1) !== Number(auth.session.sessionVersion || 1) || auth.user.passwordChangeRequired || auth.state.workspace.id !== auth.session.workspaceId ||
       req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') return payload;
     const workspaceId=auth.state.workspace.id, now=Date.now(), updates={};
     if (businessMemoryRehearsal) {
@@ -1251,6 +1255,25 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const runtimeRenewalRoute=runtimeRenewalAction(req.method,pathname);
       const parcel2goEntryRoute = pathname === PARCEL2GO_ENTRY_PATH;
       const parcel2goQuoteRoute = pathname === PARCEL2GO_QUOTE_PATH;
+      const businessMemoryRoute = pathname.startsWith('/api/business-memory/');
+
+      // This is a local synthetic owner interaction, not a production ingestion
+      // or approval mount. Derive the origin from the bound socket, never from
+      // forwarded headers or the caller's workspace/host claims.
+      const businessMemoryOrigin = `http://127.0.0.1:${req.socket.localPort}`;
+      if (businessMemoryRoute) {
+        if (!localBusinessMemory || req.method !== 'POST' ||
+          !['/api/business-memory/correct-rule', '/api/business-memory/acknowledge'].includes(pathname) ||
+          req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') {
+          send(res, 404, {error:'API route not found',code:'NOT_FOUND'}); return;
+        }
+        if (req.url !== pathname) throw Object.assign(new Error('Memory controls do not accept query overrides'), {status:400,code:'MEMORY_REQUEST_INVALID'});
+        if (req.headers.authorization) throw Object.assign(new Error('Owner cookie required'), {status:401,code:'AUTH_REQUIRED'});
+        if (req.headers.host !== new URL(businessMemoryOrigin).host || req.headers.origin !== businessMemoryOrigin ||
+          (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+          throw Object.assign(new Error('Local same-origin request required'), {status:403,code:'ORIGIN_DENIED'});
+        }
+      }
 
       // Reject before any body, authentication, persistence or provider work,
       // including GET callbacks and reads that normally refresh or save state.
@@ -1489,10 +1512,43 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             activityReadLimiter.fail(activityScope);
           }
         }
-        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
+        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: businessMemoryRoute || runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
         if (!auth) return;
         const workspaceReadCompletedAt = new Date().toISOString();
-        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertCsrf(req, auth.session, publicUrl);
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+          if (businessMemoryRoute) assertCsrf(req, auth.session, businessMemoryOrigin);
+          else assertCsrf(req, auth.session, publicUrl);
+        }
+        if (businessMemoryRoute) {
+          requireApprover(auth);
+          if (auth.user.active !== true || auth.user.passwordChangeRequired) {
+            throw Object.assign(new Error('Current owner session required'), {status:403,code:'MEMORY_OWNER_REQUIRED'});
+          }
+          if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.headers['content-type'] || ''))) {
+            throw Object.assign(new Error('Memory controls require JSON'), {status:415,code:'CONTENT_TYPE_INVALID'});
+          }
+          const body = await jsonBody(req, 4096);
+          const correction = pathname === '/api/business-memory/correct-rule';
+          const fields = correction ? ['ruleId','version','value'] : ['actionId','version','urgency'];
+          if (Object.keys(body).length !== fields.length || fields.some(key => !Object.hasOwn(body,key))) {
+            throw Object.assign(new Error('Unexpected memory request fields'), {status:400,code:'MEMORY_REQUEST_INVALID'});
+          }
+          const session = {workspaceId:auth.session.workspaceId,userId:auth.session.sub,sessionVersion:auth.session.sessionVersion};
+          try {
+            const changed = correction ? await localBusinessMemory.correctRule(session,body,Date.now())
+              : await localBusinessMemory.acknowledge(session,body,Date.now());
+            const businessMemory = await localBusinessMemory.read(session,Date.now());
+            send(res,200,{changed,businessMemory,externalWrites:false}); return;
+          } catch (error) {
+            const status = ['MEMORY_OWNER_REQUIRED','MEMORY_SCOPE_DENIED'].includes(error.code) ? 403
+              : ['MEMORY_CORRECTION_CONFLICT','MEMORY_EVENT_CONFLICT','STATE_CONFLICT'].includes(error.code) ? 409
+                : ['MEMORY_RECORD_INVALID','MEMORY_VALUE_INVALID','MEMORY_CORRECTION_INVALID'].includes(error.code) ? 400
+                  : ['MEMORY_CAPACITY','MEMORY_REVIEW_LIMIT','MEMORY_UNAVAILABLE','MEMORY_HISTORY_INVALID'].includes(error.code) ? 409 : 500;
+            throw Object.assign(new Error(status === 409 ? 'Memory changed or is unavailable; refresh before reviewing again.'
+              : status === 403 ? 'Current workspace owner required.' : status === 400 ? 'Invalid memory request.' : 'Memory operation unavailable.'),
+            {status,code:error.code || 'MEMORY_UNAVAILABLE'});
+          }
+        }
         if(runtimeRenewalRoute){
           const cancellation=new AbortController(),interrupt=()=>cancellation.abort();
           req.once('aborted',interrupt);res.once('close',interrupt);

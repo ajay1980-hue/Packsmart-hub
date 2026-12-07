@@ -1,0 +1,273 @@
+(node:5) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ foreign containers, rows and nested impacts cannot become local learning or realised value (3.499921ms)
+✔ same-tenant verified sources retain full scope and source values (1.469462ms)
+✔ conflicting duplicate outcome identities are excluded rather than choosing favourable first values (0.283679ms)
+✔ explicit malformed or foreign scope markers never disappear during aggregation (0.298271ms)
+✔ ambiguous experiment IDs are excluded before verification or terminal-status filtering (0.309648ms)
+(node:13) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ low stock produces one evidence-linked recommendation, not a purchase (2.646581ms)
+✔ explicit correction replaces the threshold; history does not compete (1.004294ms)
+✔ competing corrections or duplicate IDs hold off instead of picking a winner (0.353232ms)
+✔ stale counts and expired replacement rules do not trigger orders or revive prior rules (0.447842ms)
+✔ a missing or impossible revision chain does not silently promote a claim (0.408093ms)
+✔ false or cross-workspace stock and owner claims never influence recommendations (0.374374ms)
+✔ supplier due and completed are distinct; no contact capability (0.319192ms)
+✔ future evidence or incomplete inputs fail closed (0.233936ms)
+(node:14) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ retained paid and fulfilled observations create review work, never sales, attribution or dispatch completion (31.715792ms)
+✔ concurrent repeated capture, identical duplicate orders and restart retain one observation and acknowledgement (50.913233ms)
+✔ refund, cancellation and amount changes preserve history and produce one new prompt per changed observation (31.934615ms)
+✔ missing rows do not silently close prior work; reappearance is another retained observation (17.857325ms)
+✔ conflicting duplicates, nested foreign scope, missing collection and unscanned tails block the whole snapshot (103.435282ms)
+✔ source fields and customer data cannot assert authority or enter memory; changing irrelevant data does not reprompt (12.799757ms)
+✔ authorization is rechecked for retained-source capture and no second workspace data can be selected (6.743244ms)
+✔ a changed capture needs a later local observation time and failures are atomic (9.106045ms)
+✔ optimistic retry rereads the source snapshot and rechecks a revoked owner before committing (32.796009ms)
+✔ retained valid read metadata ages without refreshing on reread; stale state prompts once again (46.388172ms)
+(node:20) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ owner correction appends audited history and invalidates the previous review without completing work (79.838451ms)
+✔ unchanged values and replayed corrections do not duplicate history (17.868611ms)
+✔ identical rule IDs in different workspaces cannot reuse an evidence version or alter the other journal (16.558376ms)
+✔ strict correction inputs cannot supply tenant, actor, arbitrary source, certainty or external approval (15.993036ms)
+✔ fresh owner, active-account, password-change and session-version checks protect both operations (105.856315ms)
+✔ expired, uncertain and competing owner rules are withheld and cannot be corrected through a stale form (26.525362ms)
+✔ concurrent corrections of one version produce one successor, never competing current rules (15.131578ms)
+✔ optimistic-conflict retry rereads revocation before committing either correction or acknowledgement (23.281505ms)
+✔ acknowledgement audit is derived from the session and duplicate requests remain one review (11.625998ms)
+✔ new store instance retains audited correction and acknowledgement without reopening unchanged reviews (21.608227ms)
+✔ future observation time cannot be invented by a same-timestamp correction (8.384488ms)
+✔ corrupt persisted owner audit fails closed instead of displaying a fabricated review (16.617784ms)
+(node:26) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"event":"request_error","requestId":"23e634d4-af97-45e6-b907-b46e40f619ce","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+✔ local owner correction appends history, audits actor and keeps work proposed (183.026663ms)
+✔ duplicate reviews are quiet, changed evidence cannot be acknowledged by an old browser (98.392031ms)
+{"event":"request_error","requestId":"e3bfd8e4-44ad-457a-a0be-4cb036d0be6c","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+{"event":"request_error","requestId":"72ba26f2-e807-4949-bb9e-0b1c5236eb3a","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+✔ concurrent corrections are exact-version bound and foreign tenant cannot use the first owner review (55.089328ms)
+{"event":"request_error","requestId":"25736b54-8a8c-4744-b4a6-5d603ab3f1f6","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"2f3b3029-9f8b-4ccd-ba07-1ec792ca55f2","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"4e4093e0-7581-4e20-be4d-c6a1ad687e23","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"1ef195d3-23e0-41dd-910f-5b5cdc6208be","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"b8ecb5e3-5614-46d0-bfed-9515d445760c","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"ba647687-58dc-4c62-879a-083a1c4126ab","method":"POST","path":"/api/business-memory/correct-rule","status":401,"code":"AUTH_REQUIRED"}
+{"event":"request_error","requestId":"8e3a35b0-c874-44e8-81bc-ee455f6ee963","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"62c4b634-1c54-4337-a37c-e93db7cec003","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"96ff1523-270d-4bff-893f-896fbda8bdf5","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"be4cbe79-2644-4410-83eb-ee02bd42bc4b","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+✔ owner controls reject missing CSRF, foreign/missing origin, bearer and workspace/body overrides without writes (39.560153ms)
+{"event":"request_error","requestId":"9be8b92b-45d7-4caa-bd10-cc6075e15717","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"181e4d75-2ede-4ed7-809c-f968754c893f","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"5c1d147d-07bb-42ca-9a03-160857b4bb7f","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"71decee7-a945-4d62-b23c-fa7a5b7b5969","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_RECORD_INVALID"}
+{"event":"request_error","requestId":"a2e5fc44-6d70-48cf-beb1-107df39400ed","method":"POST","path":"/api/business-memory/correct-rule","status":413,"code":"REQUEST_TOO_LARGE"}
+{"event":"request_error","requestId":"42699af8-90fe-4b5b-bf94-a9261e1effd1","method":"POST","path":"/api/business-memory/correct-rule","status":415,"code":"CONTENT_TYPE_INVALID"}
+✔ malformed bounded input and wrong methods cannot mutate memory (38.983521ms)
+✔ disabled fixture mode denies memory routes before accessing workspace storage (11.942335ms)
+{"event":"request_error","requestId":"dfe8cd63-c0e5-4446-83d2-75b8c7a06f0e","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"OWNER_APPROVAL_REQUIRED"}
+{"event":"request_error","requestId":"d542df55-54e6-47d4-a97b-c11423ed304b","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"OWNER_APPROVAL_REQUIRED"}
+{"event":"request_error","requestId":"ee08b086-0885-4295-8673-b5104d910a82","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+{"event":"request_error","requestId":"9ffd8fea-6d7d-4211-a6d4-b417d1cc6074","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+✔ revoked role and session, password change and authority loss between authentication and save deny writes (35.548395ms)
+(node:32) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ owner controls need both local projection and explicit authorized handlers (117.358345ms)
+✔ acknowledgement sends only the displayed exact action version and never marks completion (40.122483ms)
+✔ pending owner request disables all controls and ignores duplicate submissions (17.748705ms)
+✔ stale workspace and detached earlier renders cannot submit (16.252214ms)
+✔ rule correction preserves exact unedited millisecond date and displayed version (14.960846ms)
+✔ correction binds changed UTC date, code and bounded owner while excluding arbitrary fields (14.462058ms)
+✔ missing required due date and invalid owner cannot submit correction (17.708116ms)
+✔ stale correction and false acknowledgement show uncertainty rather than success (20.350158ms)
+✔ history audit and evidence render as text and keep review separate from approval (11.412904ms)
+(node:35) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ tiny virtual storefront allocation does not state physical capacity or trigger reorder (3.310331ms)
+✔ a genuinely low fresh base-unit count gives one review prompt for the correct location (0.330438ms)
+✔ pack units, fuzzy coverage, reserved stock and foreign claims cannot be silently converted (0.826231ms)
+✔ fresh import time does not revive a stale physical observation (0.235588ms)
+✔ supplier offer and owner hold don’t create a due task; later exact owner commitment does (0.313213ms)
+✔ malformed authoritative replacement does not revive an older physical count (0.196971ms)
+(node:49) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ existing Supabase serialization preserves the exact journal through a new store instance in two workspaces (97.654701ms)
+✔ stale workspace writes cannot overwrite a newer correction journal (38.888871ms)
+✔ whole-workspace size rejection retains prior memory; local-only memory writer stays closed on Supabase (41.567719ms)
+(node:76) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ single existing workspace store retains corrections, paid deduplication, stock uncertainty and dispatch evidence (218.567322ms)
+✔ restart and simultaneous delivery preserve one event and one prompt per evidence version and stage (20.285264ms)
+✔ correction history is retained; expired, uncertain and competing heads do not resurrect old rule (34.273301ms)
+✔ foreign workspace, revoked owners, staff, hidden fields and changed replay identities are rejected (39.749593ms)
+✔ production, connected database and workers cannot enable the local engine (25.128263ms)
+✔ a later verified action link changes attribution without counting the sale twice (29.674326ms)
+✔ persisted corrupt foreign records fail closed rather than leaking (25.382825ms)
+✔ uncertain correction blocks the old rule, malformed history fails closed and missing labels never become completed (19.948946ms)
+✔ ambiguous label cannot recommend replacement postage; paid label or owner assertion is not carrier handover (11.353295ms)
+✔ priority is deterministic and acknowledged review does not grant approval or complete a job (82.06409ms)
+✔ malformed typed values are rejected before storage or rendering (14.250456ms)
+✔ duplicate observations cannot bypass an uncertain correction of the same paid order (12.916295ms)
+✔ uncertain attribution correction keeps another observation of the same order non-causal and unknown (15.082426ms)
+(node:82) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:82) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ keeps promises, responsibility and paid label open across a restart (4.915162ms)
+✔ ignores buying a label, unverified sources, wrong order, future and superseded scans (2.017471ms)
+✔ deduplicates due prompts across restarts and escalates once when overdue (4.130453ms)
+✔ routine lookahead is silent before the due window (1.527927ms)
+✔ Command Centre shows the recorded next action and clears it after a matching scan (28.379783ms)
+✔ a delayed acknowledgment for a replaced label cannot suppress the new prompt (3.91194ms)
+(node:90) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy measurements remain visible and unqualified without committed publication proof (3.2481ms)
+✔ estimated approval financial impact and recommendations never become realised ROI (0.376186ms)
+✔ impact evidence is tenant-local and duplicate evidence IDs are not double counted (0.424697ms)
+✔ qualification does not trim or relabel malformed or foreign root scope (0.584984ms)
+✔ legacy missing and explicit zero stay distinguishable without becoming qualified sums (0.67717ms)
+(node:116) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ unequal-value cost coverage cannot become a period profit or margin (7.20115ms)
+✔ unknown values, known zero and signed values retain separate meaning (2.142075ms)
+✔ a complete order count is not complete monetary coverage (0.857907ms)
+✔ value-weighted coverage is undefined for mixed signs, nonpositive denominators and unknown net amounts (1.978594ms)
+✔ currencies are grouped explicitly and missing currency is not inferred from workspace (1.181405ms)
+✔ legacy cost numbers never qualify cost currency, tax or historical assignment (2.567233ms)
+✔ three-letter currency syntax labels recorded codes without verifying recognition or financial support (0.899729ms)
+✔ signed, fractional and zero quantities remain recorded evidence without implying sales or return costs (0.988ms)
+✔ exact decimal addition and subtraction preserve large strings and small supported values (4.147167ms)
+✔ unsupported precision and coerced values stay unknown rather than becoming zero (3.842167ms)
+✔ refunded status does not fabricate refunds or current tax (0.536082ms)
+✔ financial-status and cancellation cohorts do not claim collected cash (2.195424ms)
+✔ half-open UTC period has no future grace, includes its start and excludes its end (1.110891ms)
+✔ normalized identical duplicate orders collapse once without reading customer payloads (0.662419ms)
+✔ conflicting duplicates are excluded before date, cancellation and status filtering (2.574514ms)
+✔ equal source IDs across providers remain separate and different orders are not deduped by SKU or customer (0.656871ms)
+✔ identity requires a recorded source ID and never silently defaults the provider (0.554019ms)
+✔ all tenant marker aliases and malformed nested markers fail closed (7.930458ms)
+✔ a rejected foreign duplicate cannot leave a favourable same-identity copy (0.466279ms)
+✔ tenant scoped explicit numeric overrides replace only their corresponding numeric requirements (2.214503ms)
+✔ landed derivation requires exact supported precision and every required numeric field (0.944365ms)
+✔ SKU buckets remain provider scoped and never join duplicate catalogue variants or infer identity (1.677779ms)
+✔ provider health, products-only success and invented coverage never establish order-period completeness (1.260673ms)
+✔ channel advertising and qualified outcomes cannot change imported-order projection (0.701998ms)
+✔ order scan caps cannot be widened and an unseen duplicate prevents completeness claims (119.454226ms)
+✔ nested-line caps and unseen tenant markers prevent completeness and numeric cost claims (152.934136ms)
+✔ reference, group, SKU and cost caps are fixed and each suppresses completeness (28.208895ms)
+✔ missing collection differs from an observed empty retained collection, neither is business zero (0.256138ms)
+✔ malformed or duplicate lines do not produce a complete SKU or cost cohort (0.872089ms)
+✔ explicit scope, UTC period and provider selection are mandatory (0.734515ms)
+✔ projection is deterministic, JSON-safe and does not mutate or return raw private payloads (0.870266ms)
+(node:117) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ new Shopify capture leaves refunds/original tax unknown while older normalized fields remain unqualified (32.202741ms)
+✔ every provider requires recorded refund status; positive fields, asserted provenance and foreign rows add no authority (25.814612ms)
+(node:132) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy reviewed samples never confer comparable learning priors (7.339655ms)
+✔ one verified result remains descriptive and cannot set guidance (0.546528ms)
+✔ duplicate evidence IDs are not double counted and tenant identity stays local (0.680806ms)
+(node:140) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ genuine paid sale is retained, QA is excluded, attribution stays unknown (16.796929ms)
+✔ only exact scoped payment/action receipt can establish a noncausal link (1.506697ms)
+✔ repeat observations are deduplicated; conflicting payment identity is excluded (0.344689ms)
+✔ an exact committed result is not offered as new evidence on the next read (0.394303ms)
+✔ zero-price, unverified and non-captured observations do not become sales (0.283188ms)
+✔ learning exposes only counts, never raw receipts, causality or a new permission (1.578733ms)
+(node:141) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ quiet denies every business route/method before authentication, body reads, providers or persistence (487.642874ms)
+✔ quiet admits only health, valid session inspection and exact static GET/HEAD with existing health/cache/auth semantics (56.714014ms)
+(node:141) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+✔ quiet cannot be reopened by env/options/tenant mutation or request headers and query overrides (4.386842ms)
+✔ quiet production creates no workers or integrity timers even with due jobs, unhealthy state and forced worker options (3.168752ms)
+✔ quiet file-store startup and health/session inspection do not create or change persisted files (6.61905ms)
+✔ quiet actual Supabase health/session use only narrow GET reads and never seed or repair state (9.638406ms)
+✔ unknown startup configuration fails before reading options or constructing stores/providers (0.403806ms)
+▶ quiet preserves failures from production readiness checks
+  ✔ persistence (4.69051ms)
+  ✔ primary persistence (2.928157ms)
+  ✔ state size (3.611236ms)
+  ✔ authentication (2.624818ms)
+  ✔ encryption (2.053324ms)
+  ✔ production storage (2.140312ms)
+✔ quiet preserves failures from production readiness checks (19.224836ms)
+▶ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads
+  ✔ quiet (6.782001ms)
+  ✔ normal (4.415184ms)
+  ✔ legacy-compatible default (2.999642ms)
+✔ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads (14.705358ms)
+▶ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission
+  ✔ absent (28.376869ms)
+  ✔ normal (8.434222ms)
+✔ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission (37.164833ms)
+(node:152) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once
+  ✔ bootstrap and default/detail graph add no outcome calls and preserve fixed bounds (32.288498ms)
+{"event":"request_error","requestId":"99d10832-78ad-4ddb-9852-221a021dbe95","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"7032a393-a816-4957-8a30-32ede155af32","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"f912e6f4-cd00-4553-a9ac-8519879015e1","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"6c832056-06f8-4d0e-aab1-89415e22e22e","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"07a6ec70-a462-46ed-b68c-2b6a7f1497bb","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"66e237fd-5902-4073-8dfa-a405f25c2b47","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"f987a74e-186b-43b0-a914-45ecf7b0b2a1","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"7c9c1abf-f41d-4f7b-be8b-5c3420a132e8","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+  ✔ invalid opt-in and tenant/limit/proof overrides are rejected before outcome access (32.700142ms)
+  ✔ all authenticated roles get one state and one private head read without evidence hydration (19.152799ms)
+{"event":"request_error","requestId":"03c6a646-84ff-4657-8e5c-c62e9c690095","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+{"event":"request_error","requestId":"e57ba380-7739-4641-a8e7-28239f39d485","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+  ✔ existing selected-review and evidence role matrix is unchanged (25.433219ms)
+  ✔ incomplete and unavailable storage stay distinct from a complete empty read (12.45998ms)
+{"event":"request_error","requestId":"eae00da5-67d5-42d0-ad56-0221b1131efe","method":"GET","path":"/api/business-outcomes","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"8e807d7b-e0b1-4ea2-a46f-4d0f911c2936","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"3a1d5a5b-aa28-4c67-99ea-94a712344942","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+  ✔ graph and outcome endpoints consume the same ten-read allowance (25.355645ms)
+✔ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once (356.598321ms)
+{"event":"request_error","requestId":"5d25aad0-0aa9-4c42-80be-e111cd8a38a2","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"c6b03eae-035b-4732-8431-fcfc3e2042e6","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"dcc3c198-6aa6-44c0-8680-089fc3275b3f","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+▶ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable
+  ✔ unauthenticated access and tenant-owner query spoofing are rejected before usage lookup (6.736594ms)
+  ✔ platform owner gets explicit FileStore unavailability, with no invented zero totals (2.786788ms)
+{"event":"request_error","requestId":"b3b2cf68-2412-4470-9d54-b7462e38cd6c","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"235a00d9-4539-4490-accf-65ebf0b74eca","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"dac358f4-a18d-4a3d-b640-979fd1bcf97c","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"81691e1b-bedc-441c-b788-acbf5b501fc3","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"95af34a6-1b10-4fb6-b12e-e09e2ac4e220","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"fe8a5f51-f788-4c10-8d3e-5bb74c53bb5c","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+  ✔ invalid admission months return a safe 400 without changing accounting (9.141206ms)
+✔ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable (25.970378ms)
+✔ provider usage keeps unsafe NUMERIC summaries unavailable while preserving exact settlement costs (14.977921ms)
+{"event":"request_error","requestId":"69674e23-3c55-45d5-b760-f22449281dc3","method":"PUT","path":"/api/economics","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"9e75c017-67d5-41ce-ae1e-b5c582110401","method":"GET","path":"/api/bootstrap","status":403,"code":"PASSWORD_CHANGE_REQUIRED"}
+{"event":"request_error","requestId":"e6bddefb-0b51-4b3c-af74-1334d74b9ae6","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_CLIENT_SECRET_REQUIRED"}
+{"event":"request_error","requestId":"6c2abe81-dfa9-4957-b863-335a2e26cfe0","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_AUTH_METHOD_AMBIGUOUS"}
+{"event":"request_error","requestId":"3b81b4a9-4551-4676-be2c-07c5e03c0d56","method":"POST","path":"/api/connections","status":400,"code":"VALIDATION_FAILED"}
+{"event":"request_error","requestId":"92d01fba-0e00-4b6b-80b4-ed7f6d9dcc41","method":"GET","path":"/api/operator/agent-ops","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+✔ production auth, CSRF, approval, logout and tenant isolation work end to end (693.396018ms)
+{"event":"request_error","requestId":"ceefd4bc-988b-4f3b-857b-d8391ea0847a","method":"GET","path":"/api/integrations/ebay/oauth/callback","status":400,"code":"OAUTH_STATE_INVALID"}
+✔ eBay read-only OAuth uses a one-time callback while preserving the existing Manager (73.989294ms)
+{"event":"request_error","requestId":"c7b9d57d-ce52-47e5-a7e1-4af5f1e7e6dc","method":"POST","path":"/api/auth/activate-owner","status":400,"code":"REQUEST_ERROR"}
+{"event":"request_error","requestId":"83c91552-782c-49b6-bc3b-fdf914b1793c","method":"POST","path":"/api/auth/activate-owner","status":409,"code":"ACTIVATION_USED"}
+✔ one-time owner activation sets a private password without exposing the bootstrap secret (450.058375ms)
+(node:155) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ startup mode accepts only absent or exact normal/quiet values (2.195494ms)
+✔ quiet policy snapshots mode and exact static paths without a method or environment override (0.455874ms)
+✔ normal and default startup leave HTTP admission unchanged (0.287135ms)
+✔ maintenance owner login is exact, opt-in, quiet-only and immutable (0.612455ms)
+ℹ tests 166
+ℹ suites 0
+ℹ pass 166
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2355.712863

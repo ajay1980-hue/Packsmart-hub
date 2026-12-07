@@ -1,0 +1,93 @@
+(node:5) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ quiet denies every business route/method before authentication, body reads, providers or persistence (522.025109ms)
+✔ quiet admits only health, valid session inspection and exact static GET/HEAD with existing health/cache/auth semantics (52.500415ms)
+(node:12) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+✔ quiet cannot be reopened by env/options/tenant mutation or request headers and query overrides (3.529027ms)
+✔ quiet production creates no workers or integrity timers even with due jobs, unhealthy state and forced worker options (2.600992ms)
+✔ quiet file-store startup and health/session inspection do not create or change persisted files (7.570142ms)
+✔ quiet actual Supabase health/session use only narrow GET reads and never seed or repair state (6.614146ms)
+✔ unknown startup configuration fails before reading options or constructing stores/providers (0.296859ms)
+▶ quiet preserves failures from production readiness checks
+  ✔ persistence (2.775841ms)
+  ✔ primary persistence (2.460684ms)
+  ✔ state size (3.067903ms)
+  ✔ authentication (2.098819ms)
+  ✔ encryption (2.477119ms)
+  ✔ production storage (1.461645ms)
+✔ quiet preserves failures from production readiness checks (15.180112ms)
+▶ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads
+  ✔ quiet (4.707302ms)
+  ✔ normal (2.889329ms)
+  ✔ legacy-compatible default (2.240207ms)
+✔ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads (10.180778ms)
+▶ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission
+  ✔ absent (25.622637ms)
+  ✔ normal (7.13059ms)
+✔ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission (33.235432ms)
+(node:13) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once
+  ✔ bootstrap and default/detail graph add no outcome calls and preserve fixed bounds (23.569799ms)
+{"event":"request_error","requestId":"e714f05d-5102-4ab6-9271-6af7ee05735d","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"eb40b37c-9a6d-41a1-a781-5e7d0d6812d7","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"9bb64661-3279-4934-a617-39e2c0799d48","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"afa002af-84ed-4c0e-9216-68e7867b168c","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"9d992175-574f-461c-b9fd-7e05265acbd0","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"5a0a66a8-0a67-4687-b37b-ab82cfc70cf6","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"1d0fe004-1207-46aa-a078-450d773a8def","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"4a457a1b-7e69-49d3-9e83-b329295b159a","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+  ✔ invalid opt-in and tenant/limit/proof overrides are rejected before outcome access (28.957948ms)
+  ✔ all authenticated roles get one state and one private head read without evidence hydration (14.740813ms)
+{"event":"request_error","requestId":"57b09272-29bd-40a2-8481-7cfecc5290e9","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+{"event":"request_error","requestId":"7ef5701a-b7e6-4baf-8a72-71b9e11c5ae1","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+  ✔ existing selected-review and evidence role matrix is unchanged (29.15431ms)
+  ✔ incomplete and unavailable storage stay distinct from a complete empty read (17.772112ms)
+{"event":"request_error","requestId":"4017348b-3cd8-4f84-87e3-bf4aced2a01e","method":"GET","path":"/api/business-outcomes","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"c05b8692-7d4c-4070-83d3-71d0e09df7a3","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"1bb7e053-5a65-41bd-b4d2-77196ec21722","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+  ✔ graph and outcome endpoints consume the same ten-read allowance (32.576048ms)
+✔ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once (349.548283ms)
+{"event":"request_error","requestId":"320659ea-3b07-4ec5-af8f-8292f79f2d4a","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"5b9e755b-49ac-47aa-baa6-80f4e0170551","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"953c220f-09e3-4440-9d50-8f86736ef6cf","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+▶ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable
+  ✔ unauthenticated access and tenant-owner query spoofing are rejected before usage lookup (12.472292ms)
+  ✔ platform owner gets explicit FileStore unavailability, with no invented zero totals (16.195427ms)
+{"event":"request_error","requestId":"b7e4042e-5265-48cf-b8bd-d09561672b49","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"55f409fe-7b35-4108-9006-b33b0d4eb84a","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"673dc5e2-8f10-4fc1-9ec4-a0aa9d7ad04a","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"2de88af6-d868-4d1d-bc88-0d1e48f2f716","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"9829b695-6e02-45c3-b4d9-31cb8091e118","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"1783748a-940d-4f25-af6c-495c790f6c05","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+  ✔ invalid admission months return a safe 400 without changing accounting (11.088474ms)
+✔ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable (52.822696ms)
+✔ provider usage keeps unsafe NUMERIC summaries unavailable while preserving exact settlement costs (16.477273ms)
+{"event":"request_error","requestId":"68a84a10-b23f-4ca0-8685-8c8b715493c0","method":"PUT","path":"/api/economics","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"2451c40c-1f6b-499f-8ec5-b28a9ebab8e5","method":"GET","path":"/api/bootstrap","status":403,"code":"PASSWORD_CHANGE_REQUIRED"}
+{"event":"request_error","requestId":"79648bed-25d9-4935-80af-278b80ddfc05","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_CLIENT_SECRET_REQUIRED"}
+{"event":"request_error","requestId":"bcac2ff6-a85d-41af-bc12-3b2ab196a278","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_AUTH_METHOD_AMBIGUOUS"}
+{"event":"request_error","requestId":"86bdfd47-ed29-4eb8-8f6d-9cd153042d59","method":"POST","path":"/api/connections","status":400,"code":"VALIDATION_FAILED"}
+{"event":"request_error","requestId":"19b581d5-6e33-4600-b988-082fc811471c","method":"GET","path":"/api/operator/agent-ops","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+✔ production auth, CSRF, approval, logout and tenant isolation work end to end (724.806726ms)
+{"event":"request_error","requestId":"e501a133-6fad-44d8-bd33-5dc2a95ade61","method":"GET","path":"/api/integrations/ebay/oauth/callback","status":400,"code":"OAUTH_STATE_INVALID"}
+✔ eBay read-only OAuth uses a one-time callback while preserving the existing Manager (91.72756ms)
+{"event":"request_error","requestId":"9139b15c-d2b1-4cb9-a474-7de087658df8","method":"POST","path":"/api/auth/activate-owner","status":400,"code":"REQUEST_ERROR"}
+{"event":"request_error","requestId":"313dc582-ebae-4664-bb80-0908ab6f558c","method":"POST","path":"/api/auth/activate-owner","status":409,"code":"ACTIVATION_USED"}
+✔ one-time owner activation sets a private password without exposing the bootstrap secret (475.831428ms)
+(node:14) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ startup mode accepts only absent or exact normal/quiet values (3.23391ms)
+✔ quiet policy snapshots mode and exact static paths without a method or environment override (0.805073ms)
+✔ normal and default startup leave HTTP admission unchanged (0.427103ms)
+✔ maintenance owner login is exact, opt-in, quiet-only and immutable (1.028023ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1921.044499

@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+import ui from '../../dispatch-memory-ui.js';
+
+const now=Date.UTC(2026,11,7,13,12,4,123);
+const action={actionId:'action-one',version:'version-one',urgency:'review',subject:'shipping-review',status:'proposed',reason:'Review the current rule',owner:'Operations-owner',dueAt:now,sources:['owner-rule-proof'],observedAt:now,promptDue:true,approval:'Review only; separate approval required for external action'};
+const rule={id:'rule-one',version:'rule-version',subject:'shipping-review',value:{code:'review_shipping',owner:'Operations-owner',dueAt:now}};
+const feed=()=>({schema:'business-memory-display/v1',mode:'local_synthetic',coverage:'recorded_evidence_only',actions:[structuredClone(action)],completed:[],history:[],ownerControls:{schema:'business-memory-owner-controls/v1',rules:[structuredClone(rule)]}});
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+function setup(t,{data=feed(),handlers={isCurrent:()=>true,acknowledge:async()=>({changed:true}),correctRule:async()=>({changed:true})}}={}){
+  const dom=new JSDOM('<main id="memory"></main>');t.after(()=>dom.window.close());
+  const document=dom.window.document,target=document.getElementById('memory');
+  ui.renderMemory(target,data,document,handlers);
+  return {dom,document,target,data,handlers,submit:()=>target.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}))};
+}
+
+test('owner controls need both local projection and explicit authorized handlers',t=>{
+  for(const [data,handlers] of [[feed(),null],[{...feed(),mode:'production'},{}],[{...feed(),ownerControls:null},{}]]){
+    const {target}=setup(t,{data,handlers});assert.equal(target.querySelectorAll('button,input,select').length,0);
+  }
+});
+test('acknowledgement sends only the displayed exact action version and never marks completion',async t=>{
+  const calls=[],handlers={isCurrent:()=>true,acknowledge:async value=>{calls.push(value);return {changed:true};},correctRule:async()=>({changed:true})};
+  const {target}=setup(t,{handlers});target.querySelector('[data-memory-acknowledge]').click();await settle();
+  assert.deepEqual(calls,[{actionId:action.actionId,version:action.version,urgency:action.urgency}]);
+  assert.match(target.querySelector('[data-memory-control-status]').textContent,/action remains open.*separate approval/i);
+  assert.doesNotMatch(target.textContent,/Completed on verified evidence/);
+});
+test('pending owner request disables all controls and ignores duplicate submissions',async t=>{
+  let resolve,count=0;const pending=new Promise(r=>{resolve=r;});
+  const {target,submit}=setup(t,{handlers:{isCurrent:()=>true,acknowledge:async()=>{count++;return pending;},correctRule:async()=>{count++;return {changed:true};}}});
+  const button=target.querySelector('[data-memory-acknowledge]');button.click();button.click();submit();
+  assert.equal(count,1);assert.ok([...target.querySelectorAll('button,input,select')].every(x=>x.disabled));
+  resolve({changed:true});await settle();assert.ok([...target.querySelectorAll('button,input,select')].every(x=>!x.disabled));
+});
+test('stale workspace and detached earlier renders cannot submit',async t=>{
+  let current=false,count=0;const handlers={isCurrent:()=>current,acknowledge:async()=>{count++;},correctRule:async()=>{count++;}};
+  const {target,document,data}=setup(t,{handlers});const oldButton=target.querySelector('[data-memory-acknowledge]');
+  oldButton.click();assert.equal(count,0);assert.match(target.textContent,/view has changed/);
+  current=true;ui.renderMemory(target,data,document,handlers);oldButton.click();await settle();assert.equal(count,0);
+});
+test('rule correction preserves exact unedited millisecond date and displayed version',async t=>{
+  const calls=[];const {target,submit}=setup(t,{handlers:{isCurrent:()=>true,acknowledge:async()=>{},correctRule:async value=>{calls.push(value);return {changed:false};}}});
+  submit();await settle();assert.deepEqual(calls,[{ruleId:rule.id,version:rule.version,value:rule.value}]);
+  assert.match(target.querySelector('[data-memory-control-status]').textContent,/No new record/);
+  assert.doesNotMatch(target.querySelector('[data-memory-control-status]').textContent,/Correction saved/);
+});
+test('correction binds changed UTC date, code and bounded owner while excluding arbitrary fields',async t=>{
+  const calls=[];const {target,submit}=setup(t,{handlers:{isCurrent:()=>true,acknowledge:async()=>{},correctRule:async value=>{calls.push(value);return {changed:true};}}});
+  target.querySelector('[name=dueAt]').value='2026-12-08T15:30:21.456';
+  target.querySelector('[name=owner]').value='Aj-owner';target.querySelector('[name=code]').value='review_pricing';
+  submit();await settle();assert.deepEqual(calls,[{ruleId:rule.id,version:rule.version,value:{code:'review_pricing',owner:'Aj-owner',dueAt:Date.UTC(2026,11,8,15,30,21,456)}}]);
+  assert.match(target.textContent,/previous rule remains in history/);
+});
+test('missing required due date and invalid owner cannot submit correction',async t=>{
+  let count=0;const {target,submit}=setup(t,{handlers:{isCurrent:()=>true,acknowledge:async()=>{},correctRule:async()=>{count++;}}});
+  target.querySelector('[name=dueAt]').value='';submit();
+  target.querySelector('[name=dueAt]').value='2026-12-08T15:30';target.querySelector('[name=owner]').value='invalid owner';submit();
+  await settle();assert.equal(count,0);
+});
+test('stale correction and false acknowledgement show uncertainty rather than success',async t=>{
+  const {target,submit}=setup(t,{handlers:{isCurrent:()=>true,acknowledge:async()=>({changed:false}),correctRule:async()=>{throw Object.assign(new Error('stale'),{code:'MEMORY_CORRECTION_CONFLICT'});}}});
+  target.querySelector('[data-memory-acknowledge]').click();await settle();assert.match(target.querySelector('[role=status]').textContent,/No new record/);
+  submit();await settle();assert.match(target.querySelector('[role=status]').textContent,/rule changed.*latest version/i);
+});
+test('history audit and evidence render as text and keep review separate from approval',t=>{
+  const data=feed();data.history=[{subject:'<img src=x onerror=alert(1)>',kind:'rule',status:'corrected',summary:'old rule',source:'owner-rule',observedAt:now,audit:{actorUserId:'owner-one'}}];
+  data.reviews=[{actionId:'action-one',observedAt:now,audit:{actorUserId:'owner-two'}}];
+  const {target}=setup(t,{data});assert.equal(target.querySelectorAll('img,script').length,0);
+  assert.match(target.textContent,/Recorded by owner-one/);assert.match(target.textContent,/Recorded by owner-two/);
+  assert.match(target.textContent,/acknowledgements record review only/);
+});

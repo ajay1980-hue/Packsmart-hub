@@ -27,7 +27,8 @@ for(const w of ['sample-packsmart','sample-second']){
  await memory.captureRetainedOrders(session,now);
 }
 let child,browser,base;
-const provider=[],external=[],writes=[],pageErrors=[];
+const provider=[],external=[],writes=[],memoryPosts=[],pageErrors=[];
+const ownerPaths=new Set(['/api/business-memory/acknowledge','/api/business-memory/correct-rule']);
 async function start(){
  child=fork(fileURLToPath(new URL('./business-memory-server-fixture.mjs',import.meta.url)),[file,secret],{stdio:['ignore','pipe','pipe','ipc']});
  child.on('message',m=>{if(m.providerCall)provider.push(m);});
@@ -44,13 +45,38 @@ async function open(index,width=1280,role='owner'){
  await page.route('**/*',route=>{
   const req=route.request(),url=new URL(req.url());
   if(url.origin!==base){external.push(url.origin);return route.abort();}
-  if(req.method()!=='GET'){writes.push(url.pathname);return route.abort();}
+  if(req.method()!=='GET'){
+   if(req.method()==='POST'&&ownerPaths.has(url.pathname)){memoryPosts.push({index,path:url.pathname});return route.continue();}
+   writes.push({method:req.method(),path:url.pathname});return route.abort();
+  }
   // The second tenant attempts to request the first tenant using an untrusted header.
   if(index===1&&url.pathname==='/api/bootstrap')return route.continue({headers:{...req.headers(),'x-workspace-id':'sample-packsmart'}});
   return route.continue();
  });
  await page.goto(base,{waitUntil:'networkidle'});return {ctx,page,card:page.locator('#pulse-business-memory')};
 }
+async function snapshot(page){return page.evaluate(async()=>await(await fetch('/api/bootstrap')).json());}
+async function post(page,endpoint,body,{csrf=true}={}){
+ return page.evaluate(async({endpoint,body,csrf})=>{
+  const b=await(await fetch('/api/bootstrap')).json();
+  const response=await fetch('/api/business-memory/'+endpoint,{method:'POST',headers:{'content-type':'application/json',...(csrf?{'x-csrf-token':b.csrf}:{})},body:JSON.stringify(body)});
+  return {status:response.status,body:await response.json()};
+ },{endpoint,body,csrf});
+}
+async function correctThroughUi(view,rule,owner,code='review_shipping'){
+ const form=view.card.locator('[data-memory-rule-id="'+rule.id+'"]');
+ if(!(await form.isVisible()))await view.card.getByText('Correct an owner rule',{exact:true}).click();
+ await form.locator('[name=owner]').fill(owner);await form.locator('[name=code]').selectOption(code);
+ const pending=view.page.waitForResponse(r=>r.url()===base+'/api/business-memory/correct-rule'&&r.request().method()==='POST');
+ await form.locator('[data-memory-correct-rule]').click();const response=await pending;
+ return {status:response.status(),body:await response.json()};
+}
+async function acknowledgeThroughUi(view,action){
+ const pending=view.page.waitForResponse(r=>r.url()===base+'/api/business-memory/acknowledge'&&r.request().method()==='POST');
+ await view.card.locator('[data-action-id="'+action.actionId+'"] [data-memory-acknowledge]').click();
+ const response=await pending;return {status:response.status(),body:await response.json()};
+}
+function requestAction(a){return {actionId:a.actionId,version:a.version,urgency:a.urgency};}
 const evidenceDir=process.env.RUNVARA_DASHBOARD_EVIDENCE_DIR;
 try{
  await start();
@@ -70,15 +96,17 @@ try{
    assert.match(text,/VIRTUAL-TEST.*current verified stock count/s);
    assert.match(text,/STALE-TEST.*stale/s);
    assert.doesNotMatch(await card.locator('ol').textContent(),/GM-TEST|Supplier follow-up is due/);
-   await card.locator(':scope > details > summary').click();
-   assert.match(await card.locator(':scope > details').textContent(),/GM-TEST:warehouse · stock · corrected/);
-   assert.match(await card.locator(':scope > details').textContent(),/Reorder threshold: 100 each/);
-   assert.match(await card.locator(':scope > details').textContent(),/Reorder threshold: 20 each/);
-   assert.equal(await card.locator('button,input,select').count(),0,'no approval or execution controls in read-only projection');
+   await card.getByText('Decision and evidence history',{exact:true}).click();
+   assert.match(await card.locator(':scope > details').filter({hasText:'Decision and evidence history'}).textContent(),/GM-TEST:warehouse · stock · corrected/);
+   assert.match(await card.locator(':scope > details').filter({hasText:'Decision and evidence history'}).textContent(),/Reorder threshold: 100 each/);
+   assert.match(await card.locator(':scope > details').filter({hasText:'Decision and evidence history'}).textContent(),/Reorder threshold: 20 each/);
+   assert.ok(await card.locator('[data-memory-acknowledge]').count()>0,'bounded local review controls are present');
+   assert.equal(await card.locator('button:not([data-memory-acknowledge]):not([data-memory-correct-rule])').count(),0,'no approval or execution controls');
+   assert.equal(await card.locator('[data-memory-rule-id]').count(),1,'only the current owner rule is editable');
    const snapshot=await page.evaluate(async()=>await(await fetch('/api/bootstrap')).json());
    assert.ok(snapshot.dashboard.businessMemory.actions.every(a=>a.executionAllowed===false));
    assert.ok(await card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'fits viewport');
-   await card.locator(':scope > details > summary').click();
+   await card.getByText('Decision and evidence history',{exact:true}).click();
    if(evidenceDir){
     await fs.mkdir(evidenceDir,{recursive:true});
     const capture=path.join(evidenceDir,`business-memory-${width}.png`);
@@ -108,17 +136,67 @@ try{
  }finally{await second.ctx.close();}
  const anonymous=await open(null);
  try{assert.equal(await anonymous.card.isVisible(),false);assert.equal(await anonymous.page.evaluate(async()=> (await fetch('/api/bootstrap')).status),401);}finally{await anonymous.ctx.close();}
+ // Actual owner interactions in two signed-in workspaces. A stale tab cannot
+ // overwrite a correction, and a review never approves or closes an action.
+ const primary=await open(0),staleTab=await open(0),secondOwner=await open(1);
+ let a,retainedAction,correctedRule;
+ try{
+  await Promise.all([primary.card.waitFor({state:'visible'}),staleTab.card.waitFor({state:'visible'}),secondOwner.card.waitFor({state:'visible'})]);
+  const before=(await snapshot(primary.page)).dashboard.businessMemory;
+  const firstRule=before.ownerControls.rules[0];
+  const initialEntries=(await store.get(sessions[0].workspaceId)).businessMemory.entries.length;
+  const csrfDenied=await post(primary.page,'correct-rule',{ruleId:firstRule.id,version:firstRule.version,value:{...firstRule.value,owner:'No-csrf-owner'}},{csrf:false});
+  assert.equal(csrfDenied.status,403);assert.equal((await store.get(sessions[0].workspaceId)).businessMemory.entries.length,initialEntries);
+  const foreign=await post(secondOwner.page,'correct-rule',{ruleId:firstRule.id,version:firstRule.version,value:{...firstRule.value,owner:'Foreign-owner'}});
+  assert.equal(foreign.status,409,'an exact rule version from another workspace is rejected');
+  const correction=await correctThroughUi(primary,firstRule,'Reviewed-owner','review_pricing');
+  assert.equal(correction.status,200);assert.equal(correction.body.changed,true);
+  correctedRule=correction.body.businessMemory.ownerControls.rules[0];
+  assert.notEqual(correctedRule.id,firstRule.id);assert.equal(correctedRule.value.owner,'Reviewed-owner');
+  assert.equal(correction.body.externalWrites,false);
+  const superseded=correction.body.businessMemory.history.find(r=>r.id===firstRule.id);
+  assert.equal(superseded.status,'corrected');
+  const history=correction.body.businessMemory.history.find(r=>r.id===correctedRule.id);
+  assert.equal(history.audit.actorUserId,sessions[0].userId);assert.equal(history.audit.operation,'correct_rule');
+  assert.equal(history.audit.targetVersion,firstRule.version);
+  const staleCorrection=await correctThroughUi(staleTab,firstRule,'Stale-tab-owner');
+  assert.equal(staleCorrection.status,409);assert.equal(staleCorrection.body.code,'MEMORY_CORRECTION_CONFLICT');
+  assert.equal((await memory.read(sessions[0],Date.now())).ownerControls.rules[0].value.owner,'Reviewed-owner');
+  const secondRule=(await snapshot(secondOwner.page)).dashboard.businessMemory.ownerControls.rules[0];
+  const secondCorrection=await correctThroughUi(secondOwner,secondRule,'Second-reviewed-owner','review_process');
+  assert.equal(secondCorrection.status,200);assert.equal(secondCorrection.body.changed,true);
+  assert.equal(secondCorrection.body.businessMemory.ownerControls.rules[0].value.owner,'Second-reviewed-owner');
+  assert.equal((await memory.read(sessions[0],Date.now())).ownerControls.rules[0].value.owner,'Reviewed-owner');
+  await primary.page.reload({waitUntil:'networkidle'});
+  a=before.actions.find(x=>x.subject==='dispatch-one');
+  const acknowledged=await acknowledgeThroughUi(primary,a);
+  assert.equal(acknowledged.status,200);assert.equal(acknowledged.body.changed,true);
+  assert.ok(acknowledged.body.businessMemory.actions.some(x=>x.actionId===a.actionId&&!x.promptDue&&!x.executionAllowed));
+  assert.equal(acknowledged.body.businessMemory.completed.length,0,'review does not close dispatch');
+  const replay=await post(primary.page,'acknowledge',requestAction(a));
+  assert.equal(replay.status,200);assert.equal(replay.body.changed,false);
+  const secondAction=secondCorrection.body.businessMemory.actions.find(x=>x.subject==='dispatch-one');
+  await secondOwner.page.reload({waitUntil:'networkidle'});
+  const secondAck=await acknowledgeThroughUi(secondOwner,secondAction);
+  assert.equal(secondAck.status,200);assert.equal(secondAck.body.changed,true);
+  assert.equal(secondAck.body.businessMemory.completed.length,0);
+  retainedAction=before.actions.find(x=>x.code==='check_retained_order');
+  const raced=await Promise.all([post(primary.page,'acknowledge',requestAction(retainedAction)),post(primary.page,'acknowledge',requestAction(retainedAction))]);
+  assert.deepEqual(raced.map(r=>r.status),[200,200]);assert.equal(raced.filter(r=>r.body.changed).length,1,'racing duplicate reviews append once');
+  const saved=await store.get(sessions[0].workspaceId);
+  const reviews=saved.businessMemory.entries.filter(r=>r.kind==='prompt'&&r.value.actionId===retainedAction.actionId);
+  assert.equal(reviews.length,1);assert.equal(reviews[0].audit.actorUserId,sessions[0].userId);
+  assert.equal(reviews[0].audit.operation,'acknowledge');assert.equal(reviews[0].audit.targetVersion,retainedAction.version);
+  assert.ok((await memory.read(sessions[0],Date.now())).actions.every(x=>x.executionAllowed===false));
+ }finally{await Promise.all([primary.ctx.close(),staleTab.ctx.close(),secondOwner.ctx.close()]);}
  // Actual server process termination, retained FileStore, new server process.
- const before=await memory.read(sessions[0],Date.now()),a=before.actions.find(x=>x.subject==='dispatch-one');
- assert.equal(await memory.acknowledge(sessions[0],a,Date.now()),true);
- const retainedAction=before.actions.find(x=>x.code==='check_retained_order');
- await memory.acknowledge(sessions[0],retainedAction,Date.now());
  await stop();await start();
  const restarted=await open(0);
  try{
   await restarted.card.waitFor({state:'visible'});
   assert.match(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').textContent(),/No repeat prompt/);
   assert.match(await restarted.card.textContent(),/1 verified paid orders/);
+  assert.equal((await snapshot(restarted.page)).dashboard.businessMemory.ownerControls.rules[0].value.owner,'Reviewed-owner');
   assert.equal(await memory.captureRetainedOrders(sessions[0],Date.now()),false);
   assert.match(await restarted.card.locator('[data-action-id="'+retainedAction.actionId+'"]').textContent(),/No repeat prompt/);
   const changed=await store.get(sessions[0].workspaceId);
@@ -129,12 +207,16 @@ try{
   const retainedCard=restarted.card.locator('[data-action-id="'+retainedAction.actionId+'"]');
   assert.equal(await retainedCard.count(),1);assert.match(await retainedCard.textContent(),/matching refund and payment receipts/);
   assert.match(await retainedCard.textContent(),/Review pending/);
+  const staleReview=await post(restarted.page,'acknowledge',requestAction(retainedAction));
+  assert.equal(staleReview.status,200);assert.equal(staleReview.body.changed,false);
+  assert.equal(staleReview.body.businessMemory.actions.find(x=>x.actionId===retainedAction.actionId).promptDue,true,'old evidence cannot acknowledge the changed source');
   assert.match(await restarted.card.textContent(),/1 verified paid orders/);
   await memory.append(sessions[0],fixtures[0].scan,Date.now());
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.equal(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').count(),0);
   assert.match(await restarted.card.textContent(),/Completed on verified evidence.*dispatch-one/s);
-  const corrected={...fixtures[0].rule,id:'shipping-rule-expired',sourceRef:'expired-rule-proof',observedAt:now+1,receivedAt:now+1,expiresAt:now+2,supersedes:fixtures[0].rule.id};
+  const expiredAt=Date.now()-1;
+  const corrected={...fixtures[0].rule,id:'shipping-rule-expired',sourceRef:'expired-rule-proof',observedAt:expiredAt-1,receivedAt:expiredAt-1,expiresAt:expiredAt,supersedes:correctedRule.id};
   await memory.append(sessions[0],corrected,Date.now());
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.match(await restarted.card.locator('ol').textContent(),/Check rule evidence: stale/);
@@ -147,13 +229,25 @@ try{
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.match(await restarted.card.textContent(),/1 verified paid orders · 1 test orders excluded · 0 attribution unknown · 1 action-linked, not causal/);
  }finally{await restarted.ctx.close();}
- const unchanged=await memory.read(sessions[1],Date.now());assert.equal(unchanged.completed.length,0);assert.equal(unchanged.marketing.unknownAttribution,1);
+ const secondRestarted=await open(1);
+ try{
+  await secondRestarted.card.waitFor({state:'visible'});
+  const secondRecovered=(await snapshot(secondRestarted.page)).dashboard.businessMemory;
+  assert.equal(secondRecovered.ownerControls.rules[0].value.owner,'Second-reviewed-owner');
+  const secondDispatch=secondRecovered.actions.find(x=>x.subject==='dispatch-one');
+  assert.equal(secondDispatch.promptDue,false);assert.equal(secondRecovered.completed.length,0);
+  assert.match(await secondRestarted.card.locator('[data-action-id="'+secondDispatch.actionId+'"]').textContent(),/No repeat prompt/);
+  assert.doesNotMatch(await secondRestarted.card.textContent(),/Reviewed-owner|Stale-tab-owner|Foreign-owner/);
+ }finally{await secondRestarted.ctx.close();}
+ const unchanged=await memory.read(sessions[1],Date.now());assert.equal(unchanged.completed.length,0);assert.equal(unchanged.marketing.unknownAttribution,1);assert.equal(unchanged.ownerControls.rules[0].value.owner,'Second-reviewed-owner');
  // Demotion is checked using retained identity, not a forged cookie role.
  const staffState=await store.get(sessions[1].workspaceId);staffState.users[0].role='staff';await store.save(sessions[1].workspaceId,staffState);
  const staff=await open(1);
- try{assert.equal(await staff.card.isVisible(),false);}finally{await staff.ctx.close();}
+ try{assert.equal(await staff.card.isVisible(),false);const denied=await post(staff.page,'acknowledge',requestAction(a));assert.equal(denied.status,403);}finally{await staff.ctx.close();}
  assert.deepEqual(provider,[]);assert.deepEqual(external,[]);assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; owner isolation and read-only approval boundary. 0 provider calls, 0 external browser requests, 0 browser mutations.');
+ assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
+ assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the two bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

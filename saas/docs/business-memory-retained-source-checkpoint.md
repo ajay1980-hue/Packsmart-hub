@@ -1,5 +1,7 @@
 # Business memory — retained order source checkpoint
 
+Follow-on: [audited local owner correction and acknowledgement controls](business-memory-owner-controls-checkpoint.md). Counts below describe this retained-source milestone, not the later interaction candidate.
+
 7 December 2026, Europe/London (GMT). Follow-on to local RC `bc519f79984481b8119c31c09172804d35224e84`; production base remains `a6ca46c75537d57f8dfffc72ee161d21730a2b02`. This is local implementation and qualification, not a production activation or a live integration result.
 
 ## Delivered behaviour

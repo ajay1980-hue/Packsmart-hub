@@ -1306,8 +1306,45 @@
     }
   }
 
+  function memoryOwnerHandlers(feed) {
+    const snapshot=state.data,session=state.session,csrf=state.csrf;
+    const workspaceId=snapshot?.workspace?.id,userId=snapshot?.user?.id;
+    if(feed?.mode!=='local_synthetic'||feed.ownerControls?.schema!=='business-memory-owner-controls/v1'||
+      !workspaceId||!userId||snapshot.user.role!=='owner'||session?.user?.role!=='owner'||
+      session.user.id!==userId||session.workspace?.id!==workspaceId||!csrf||session.csrf!==csrf)return undefined;
+    const current=()=>state.data===snapshot&&state.session===session&&state.csrf===csrf&&
+      state.session?.csrf===csrf&&state.data?.workspace?.id===workspaceId&&state.data?.user?.id===userId&&
+      state.data?.user?.role==='owner'&&state.session?.user?.role==='owner';
+    const refresh=async()=>{
+      const fresh=await request('/api/bootstrap',{isCurrent:current});
+      if(!current())return false;
+      if(fresh.workspace?.id!==workspaceId||fresh.user?.id!==userId||fresh.user?.role!=='owner'||
+        fresh.user?.active===false||fresh.user?.passwordChangeRequired||fresh.csrf!==csrf){
+        throw Object.assign(new Error('The refreshed owner workspace could not be verified. Reload before trying again.'),{code:'MEMORY_VIEW_CHANGED'});
+      }
+      state.data=fresh;renderAll();return true;
+    };
+    const write=async(action,input)=>{
+      if(!current())throw Object.assign(new Error('The owner workspace changed. Refresh before continuing.'),{code:'MEMORY_VIEW_CHANGED'});
+      let result;
+      try {
+        result=await request('/api/business-memory/'+action,{method:'POST',body:JSON.stringify(input),isCurrent:current});
+      } catch(error) {
+        if(current()){
+          try {if(await refresh())showMessage(error.code==='MEMORY_CORRECTION_CONFLICT'?'The rule changed. Review the refreshed rule before correcting it.':'The owner record was not confirmed. Check the refreshed memory before trying again.','error');}
+          catch {if(current())showMessage('The owner record could not be verified. Reload the Command Centre before trying again.','error');}
+        }
+        throw error;
+      }
+      if(!current())return result;
+      if(await refresh())showMessage(result.changed===true?(action==='acknowledge'?'Marked as reviewed. The action remains open; no approval or execution was granted.':'Owner correction saved. The previous rule remains in history.'):'No new owner record was saved. Review the refreshed evidence.');
+      return result;
+    };
+    return {isCurrent:current,acknowledge:input=>write('acknowledge',input),correctRule:input=>write('correct-rule',input)};
+  }
+
   function renderCommandPulse(dashboard) {
-    window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), dashboard.businessMemory, document);
+    window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), dashboard.businessMemory, document, memoryOwnerHandlers(dashboard.businessMemory));
     window.RunvaraDispatchMemoryUI?.render($('#pulse-dispatch-memory'), dashboard.dispatchMemory, document);
     window.RunvaraDispatchMemoryUI?.renderStock($('#pulse-stock-memory'), dashboard.stockMemory, document);
     const snapshotAt = Date.parse(dashboard.generatedAt);
