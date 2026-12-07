@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { evidenceInWorkspace } from './business-evidence-scope.mjs';
+import { canonicalBriefJSON } from './brief-history.mjs';
 import {FINDINGS_SCHEMA, prepareFindings, readFindings} from './improvement-findings.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -36,19 +37,22 @@ function allowed(previous, action) {
 
 function readJournal(state, workspaceId) {
   const journal = state.improvementReviewAudit === undefined ? {schema, events: []} : state.improvementReviewAudit;
-  if (!journal || journal.schema !== schema || !Array.isArray(journal.events) ||
+  if (!evidenceInWorkspace(journal, workspaceId) || journal.schema !== schema || !Array.isArray(journal.events) ||
       journal.events.length > 2 * maxEvents) invalidAudit();
   const bytes = Buffer.byteLength(JSON.stringify(journal));
   if (bytes > 2 * maxBytes) invalidAudit();
   let lastOwnerIndex = -1;
   const last = new Map();
   for (const [index, event] of journal.events.entries()) {
-    if (!event || event.workspaceId !== workspaceId || !digest(event.id) || !digest(event.version) ||
+    if (!evidenceInWorkspace(event, workspaceId) || event.workspaceId !== workspaceId ||
+        (event.action !== 'approve' && Object.hasOwn(event, 'approvedBrief')) || !digest(event.id) || !digest(event.version) ||
         !digest(event.briefDigest) || !digest(event.evidenceDigest) || !identifier(event.actorUserId) ||
         !Number.isSafeInteger(event.at) || !Number.isSafeInteger(event.sessionVersion) ||
         !Number.isSafeInteger(event.generation) || event.generation < 0 ||
         event.version !== versionFor(workspaceId, event.id, event.evidenceDigest, event.briefDigest, event.generation))
       fail('IMPROVEMENT_AUDIT_INVALID', 409);
+    // Earlier queues also recorded owner-attributed invalidations. Only the
+    // system/zero-session form can use the automatic invalidation reserve.
     const system = event.action === 'invalidated' && event.actorUserId === 'system' && event.sessionVersion === 0;
     if (!system) lastOwnerIndex = index;
     if ((!system && event.sessionVersion < 1) || (index >= maxEvents && !system)) invalidAudit();
@@ -56,7 +60,7 @@ function readJournal(state, workspaceId) {
     const expectedGeneration = prior ? prior.generation + Number(prior.action === 'invalidated') : 0;
     if (event.generation !== expectedGeneration) fail('IMPROVEMENT_AUDIT_INVALID', 409);
     if (event.action === 'invalidated') {
-      if (!prior || prior.version !== event.version || prior.action === 'invalidated' || Object.hasOwn(event, 'approvedBrief')) fail('IMPROVEMENT_AUDIT_INVALID', 409);
+      if (!prior || prior.version !== event.version || prior.action === 'invalidated') fail('IMPROVEMENT_AUDIT_INVALID', 409);
     } else {
       const previous = prior?.version === event.version ? statuses.get(prior.action) ?? 'open' : 'open';
       if ((prior && prior.action !== 'invalidated' && prior.version !== event.version) || !allowed(previous, event.action) ||
@@ -71,6 +75,27 @@ function readJournal(state, workspaceId) {
     if (Buffer.byteLength(JSON.stringify(ownerPrefix)) > maxBytes) invalidAudit();
   }
   return {events: journal.events, last};
+}
+
+// Inspect a retained FileStore workspace without opening its queue. The digest
+// covers the full journal, preserving event order and ignoring JSON key order.
+export function inspectImprovementAudit(workspaceId, state) {
+  if (state?.workspace?.id !== workspaceId || !evidenceInWorkspace(state, workspaceId) ||
+      !evidenceInWorkspace(state.workspace, workspaceId)) fail('WORKSPACE_MISMATCH', 403);
+  const counts = {review:0, approve:0, dismiss:0, invalidated:0};
+  if (!Object.hasOwn(state, 'improvementReviewAudit')) {
+    return {status:'absent', eventCount:0, counts, journalDigest:null};
+  }
+
+  let journalDigest;
+  try {
+    journalDigest = hash(canonicalBriefJSON(state.improvementReviewAudit, {maxBytes:2 * maxBytes}));
+  } catch {
+    invalidAudit();
+  }
+  const {events} = readJournal(state, workspaceId);
+  for (const event of events) counts[event.action]++;
+  return {status:'valid', eventCount:events.length, counts, journalDigest};
 }
 
 function project(workspaceId, findings, last) {

@@ -60,3 +60,41 @@ HTTP. The test injects synthetic dispatch updates through test-only IPC into
 the running server, using its ordinary recordWork and FileStore.save path. It
 checks the committed snapshot before opening the browser and the committed
 invalidation before refreshing the queue after a restart.
+
+## Inspecting the retained audit during rollback
+
+An operator with access to a local FileStore snapshot can inspect one workspace
+with the candidate tools while the older service's improvement queue stays
+closed. From the candidate checkout, using Node 22:
+
+```sh
+node saas/server/scripts/inspect-improvement-audit.mjs /path/to/state.json WORKSPACE_ID
+```
+
+The report gives the total and counts of reviews, approvals, dismissals and
+invalidations. These are historical events. A past approval can appear in the
+count even after an invalidation. A valid journal has a SHA-256 digest over
+its canonical JSON, including event order. Comparing two digests checks
+whether journal content changed; it cannot establish who originally wrote
+the file. An absent journal has a null digest. A malformed journal or a
+workspace mismatch makes the command exit with an error.
+
+The command reads an explicitly named regular file up to 64 MiB and writes
+only its report to the terminal. It does not start the service or reconcile
+approvals. Keep the authoritative snapshot in place through rollback. To
+remove the inspection tool and its additional validation, revert this
+increment on the local candidate branch; the preceding lifecycle fix is
+`b5fceb2` and uses the same journal format.
+
+On 7 December, the local recovery rehearsal started with one approved brief
+in each of two synthetic workspaces. The actual `1517e7f` writer removed
+and restored dispatch history in one workspace while its queue was closed.
+Both journals retained their original digests during those writes. The first
+queue read after recovery appended one invalidation. A fresh process refused
+the old approval and required a new review before accepting a new approval.
+The untouched workspace kept its original approval and its entire snapshot.
+
+To repeat the rehearsal, run
+`node saas/server/tests/improvement-rollback-recovery.mjs` from the candidate
+checkout with Git, tar and the predecessor commit available locally. It creates
+its own temporary data and verifies the historical Git tree before using it.
