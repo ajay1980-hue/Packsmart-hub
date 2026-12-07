@@ -21,3 +21,6 @@ workspace membership, status and canonical timestamps throughout retained
 history before counting cycles from the latest source change. Legacy unmarked
 records use their full history. Unrecorded historical reassignments and
 production dispatch history coverage remain unverified.
+Updates match prior rows within the workspace. Conflicting duplicate timestamps,
+out-of-order observations and explicit non-dispatch sources in the active window
+suppress the finding. Exact duplicate deliveries do not add cycles.

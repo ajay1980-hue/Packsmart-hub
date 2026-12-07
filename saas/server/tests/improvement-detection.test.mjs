@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, {mock} from 'node:test';
 import {recordWork} from '../lib/events.mjs';
 import {detectReopens, dispatchHistoryRef, isDetectedReopen} from '../lib/improvement-detection.mjs';
 
@@ -7,11 +7,13 @@ const workspaceId = 'sample-packsmart';
 const initial = Date.UTC(2026, 11, 7);
 function seed(steps = ['COMPLETED', 'IN PROGRESS', 'COMPLETED', 'PLANNED']) {
   const state = {workspace: {id: workspaceId}, workRecords: []};
-  for (const [i,status] of steps.entries()) {
-    const row = recordWork(state, {id: 'same-job', source: 'dispatch', status, evidence: [{type: 'sample'}]});
-    // Deterministic, distinct observations in the existing writer's ISO format.
-    row.history.at(-1).at = row.updatedAt = new Date(initial + i * 1000).toISOString();
-  }
+  mock.timers.enable({apis:['Date'], now:initial});
+  try {
+    for (const status of steps) {
+      recordWork(state, {id: 'same-job', source: 'dispatch', status, evidence: [{type: 'sample'}]});
+      mock.timers.tick(1000);
+    }
+  } finally { mock.timers.reset(); }
   return state;
 }
 test('two completed-to-open cycles for a single retained job create one traceable finding', () => {
@@ -60,12 +62,12 @@ test('tenant and dispatch source selection uses structured fields only', () => {
   assert.deepEqual(detectReopens(state, workspaceId), []);
 });
 
-test('reassigned work IDs need two fresh dispatch reopenings, including after restart', () => {
+test('reassigned work IDs need two fresh dispatch reopenings, including after restart', t => {
   const state = seed();
-  let i = 4;
+  t.mock.timers.enable({apis:['Date'], now:initial + 4000});
   function append(source, status) {
-    const row = recordWork(state, {id: 'same-job', source, status, evidence: ['sample']});
-    row.history.at(-1).at = row.updatedAt = new Date(initial + i++ * 1000).toISOString();
+    recordWork(state, {id: 'same-job', source, status, evidence: ['sample']});
+    t.mock.timers.tick(1000);
   }
   append('stock', 'COMPLETED');
   append('dispatch', 'PLANNED');
@@ -78,10 +80,10 @@ test('reassigned work IDs need two fresh dispatch reopenings, including after re
   assert.equal(state.workRecords[0].history.length, 10);
 });
 
-test('an omitted source preserves dispatch history and reopen cycles', () => {
+test('an omitted source preserves dispatch history and reopen cycles', t => {
   const state = seed();
+  t.mock.timers.enable({apis:['Date'], now:initial + 5000});
   const row = recordWork(state, {id: 'same-job', status: 'IN PROGRESS'});
-  row.history.at(-1).at = row.updatedAt = new Date(initial + 5000).toISOString();
   assert.equal(row.source, 'dispatch');
   assert.equal(row.history.at(-1).source, 'dispatch');
   assert.equal(row.history.at(-1).sourceChanged, undefined);
@@ -111,4 +113,37 @@ test('invalid evidence before a source change disqualifies later cycles', () => 
     history.unshift({source: 'stock', status: 'PLANNED', at: new Date(initial - 1000).toISOString(), ...invalid});
     assert.deepEqual(detectReopens(state, workspaceId), []);
   }
+});
+
+test('writer isolates colliding workspace IDs and rejects a foreign update', () => {
+  const state = {workspace: {id: workspaceId}, workRecords: []};
+  const foreign = {workspaceId: 'foreign', id: 'job', source: 'stock', history: []};
+  state.workRecords.push(foreign);
+  const row = recordWork(state, {id: 'job', source: 'dispatch'});
+  assert.deepEqual(state.workRecords, [row, foreign]);
+  assert.equal(row.history.length, 1);
+  assert.equal(row.history[0].sourceChanged, undefined);
+  assert.throws(() => recordWork(state, {id: 'job', workspaceId: 'foreign'}), /workspace mismatch/);
+});
+
+test('corrupt history and contradictory deliveries across a boundary fail closed', () => {
+  for (const entry of [null, {status:'FAILED', at:new Date(initial).toISOString()},
+    {status:'BLOCKED', at:new Date(initial + 500).toISOString()}]) {
+    const state = seed(), history = state.workRecords[0].history;
+    history[0].sourceChanged = true;
+    history.unshift(entry);
+    assert.deepEqual(detectReopens(state, workspaceId), []);
+  }
+  const state = seed();
+  state.workRecords[0].history[0].source = 'stock';
+  assert.deepEqual(detectReopens(state, workspaceId), []);
+});
+
+test('writer timestamps in the same millisecond cannot establish ordered transitions', t => {
+  t.mock.timers.enable({apis:['Date'], now:initial});
+  const state = {workspace:{id:workspaceId}};
+  for (const status of ['COMPLETED','PLANNED','COMPLETED','PLANNED']) {
+    recordWork(state, {id:'same-job', source:'dispatch', status, evidence:['sample']});
+  }
+  assert.deepEqual(detectReopens(state, workspaceId), []);
 });

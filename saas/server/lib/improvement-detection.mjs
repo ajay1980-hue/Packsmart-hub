@@ -24,15 +24,19 @@ function normalizeHistory(record, workspaceId) {
     const at = Date.parse(event.at);
     if (!Number.isFinite(at) || new Date(at).toISOString() !== event.at) return null;
     if (seen.has(at)) {
-      if (seen.get(at) !== event.status) return null;
+      const earlier = seen.get(at);
+      if (earlier.status !== event.status || earlier.source !== event.source ||
+          (earlier.sourceChanged === true) !== (event.sourceChanged === true)) return null;
       continue;
     }
     if (events.length && events.at(-1).at >= at) return null;
     if (event.sourceChanged === true) boundary = events.length;
-    seen.set(at, event.status);
-    events.push({at, status: event.status});
+    seen.set(at, event);
+    events.push({at, status: event.status, source: event.source});
   }
-  return events.at(-1).status === record.status ? events.slice(boundary) : null;
+  const current = events.slice(boundary);
+  if (current.some(event => event.source !== undefined && event.source !== record.source)) return null;
+  return events.at(-1).status === record.status ? current : null;
 }
 
 export function detectReopens(state, workspaceId) {
