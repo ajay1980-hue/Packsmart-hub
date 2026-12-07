@@ -48,6 +48,7 @@ import {
 } from './lib/operations.mjs';
 import { addAudit, createStore, getOrSeed, seedWorkspaceState, isLocalFileStore } from './lib/store.mjs';
 import { createLocalBusinessMemory, projectBusinessMemory } from './lib/business-memory.mjs';
+import { createImprovementQueue } from './lib/improvement-queue.mjs';
 import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs';
 import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
 import { configureAutopilot, controlSnapshot, detectExceptions, detectOpportunities, ensureControl, governedApproval, modifyApproval, putDecision, requestOpportunityApproval, setExceptionStatus } from './lib/control.mjs';
@@ -130,6 +131,7 @@ const STATIC_FILES = new Map([
   ['/index.html', ['saas/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['saas/app.js', 'text/javascript; charset=utf-8']],
   ['/dispatch-memory-ui.js', ['saas/dispatch-memory-ui.js', 'text/javascript; charset=utf-8']],
+  ['/improvement-queue-ui.js', ['saas/improvement-queue-ui.js', 'text/javascript; charset=utf-8']],
   ['/shopify-runtime-renewal-ui.js', ['saas/shopify-runtime-renewal-ui.js', 'text/javascript; charset=utf-8']],
   ['/approval-request-ui.js', ['saas/approval-request-ui.js', 'text/javascript; charset=utf-8']],
   ['/maintenance-approval-ui.js', ['saas/maintenance-approval-ui.js', 'text/javascript; charset=utf-8']],
@@ -413,8 +415,9 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   const dispatchMemoryRehearsal = options.dispatchMemoryRehearsal ?? null;
   const stockMemoryRehearsal = options.stockMemoryRehearsal ?? null;
   const businessMemoryRehearsal = options.businessMemoryRehearsal ?? false;
+  const improvementEnabled = options.improvementLoopRehearsal === true;
   if (typeof businessMemoryRehearsal !== 'boolean') throw new Error('Invalid memory fixture mode');
-  if ((dispatchMemoryRehearsal !== null || stockMemoryRehearsal !== null || businessMemoryRehearsal) &&
+  if ((dispatchMemoryRehearsal !== null || stockMemoryRehearsal !== null || businessMemoryRehearsal || improvementEnabled) &&
       (env.NODE_ENV !== 'test' || !isLocalFileStore(store) || env.SUPABASE_URL || env.SUPABASE_SERVICE_ROLE_KEY || options.schedulerEnabled !== false ||
        options.agentOpsEnabled !== false ||
        (dispatchMemoryRehearsal !== null && typeof dispatchMemoryRehearsal.queue !== 'function') ||
@@ -424,11 +427,13 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   const localBusinessMemory = businessMemoryRehearsal ? createLocalBusinessMemory({
     store, env, schedulerEnabled: options.schedulerEnabled, agentOpsEnabled: options.agentOpsEnabled
   }) : null;
+  const improvementQueue = improvementEnabled ? createImprovementQueue({store}) : null;
   function withRehearsalMemory(payload, auth, req) {
-    if ((!dispatchMemoryRehearsal && !stockMemoryRehearsal && !businessMemoryRehearsal) || auth.user.role !== 'owner' ||
+    if ((!dispatchMemoryRehearsal && !stockMemoryRehearsal && !businessMemoryRehearsal && !improvementEnabled) || auth.user.role !== 'owner' ||
       auth.user.active !== true || auth.state.users.filter(user => user.id === auth.session.sub).length !== 1 ||
       Number(auth.user.sessionVersion || 1) !== Number(auth.session.sessionVersion || 1) || auth.user.passwordChangeRequired || auth.state.workspace.id !== auth.session.workspaceId ||
       req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') return payload;
+    if (improvementEnabled) payload = {...payload, improvementQueueAvailable:true};
     const workspaceId=auth.state.workspace.id, now=Date.now(), updates={};
     if (businessMemoryRehearsal) {
       try { updates.businessMemory=projectBusinessMemory(auth.state,now); }
@@ -1256,11 +1261,26 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const parcel2goEntryRoute = pathname === PARCEL2GO_ENTRY_PATH;
       const parcel2goQuoteRoute = pathname === PARCEL2GO_QUOTE_PATH;
       const businessMemoryRoute = pathname.startsWith('/api/business-memory/');
+      const improvementRoute = pathname === '/api/improvements' || pathname.startsWith('/api/improvements/');
 
       // This is a local synthetic owner interaction, not a production ingestion
       // or approval mount. Derive the origin from the bound socket, never from
       // forwarded headers or the caller's workspace/host claims.
       const businessMemoryOrigin = `http://127.0.0.1:${req.socket.localPort}`;
+      if (improvementRoute) {
+        res.setHeader('Cache-Control','no-store');
+        const read = pathname === '/api/improvements' && req.method === 'GET';
+        const decision = /^\/api\/improvements\/(review|approve|dismiss)$/.test(pathname) && req.method === 'POST';
+        if (!improvementQueue || (!read && !decision) || req.url !== pathname ||
+            req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') {
+          send(res,404,{code:'NOT_FOUND'}); return;
+        }
+        if (req.headers.authorization || req.headers.host !== new URL(businessMemoryOrigin).host ||
+            ((decision || req.headers.origin) && req.headers.origin !== businessMemoryOrigin) ||
+            (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+          send(res,403,{code:'ORIGIN_DENIED'}); return;
+        }
+      }
       if (businessMemoryRoute) {
         if (!localBusinessMemory || req.method !== 'POST' ||
           !['/api/business-memory/correct-rule', '/api/business-memory/acknowledge',
@@ -1513,12 +1533,27 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             activityReadLimiter.fail(activityScope);
           }
         }
-        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: businessMemoryRoute || runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
+        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: improvementRoute || businessMemoryRoute || runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
         if (!auth) return;
         const workspaceReadCompletedAt = new Date().toISOString();
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-          if (businessMemoryRoute) assertCsrf(req, auth.session, businessMemoryOrigin);
+          if (businessMemoryRoute || improvementRoute) assertCsrf(req, auth.session, businessMemoryOrigin);
           else assertCsrf(req, auth.session, publicUrl);
+        }
+        if (improvementRoute) {
+          const session = {workspaceId:auth.session.workspaceId,userId:auth.session.sub,sessionVersion:auth.session.sessionVersion};
+          if (auth.user.role !== 'owner' || auth.user.active !== true || auth.user.passwordChangeRequired) {
+            send(res,403,{code:'OWNER_REQUIRED'}); return;
+          }
+          let result;
+          if (req.method === 'GET') result = await improvementQueue.read(session);
+          else {
+            if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) {
+              send(res,415,{code:'CONTENT_TYPE_INVALID'}); return;
+            }
+            result = await improvementQueue.decide(session,pathname.split('/').pop(),await jsonBody(req,2048));
+          }
+          send(res,200,{...result,workspaceId:session.workspaceId}); return;
         }
         if (businessMemoryRoute) {
           requireApprover(auth);

@@ -664,6 +664,7 @@
   }
 
   function showLogin() {
+    window.RunvaraImprovementQueue?.mount($('#improvement-queue'),{currentOwner:()=>false});
     parcel2goUI?.clear();
     parcel2goQuoteUI?.clear();
     approvalRequestUI?.refresh();
@@ -1350,6 +1351,17 @@
   }
 
   function renderCommandPulse(dashboard) {
+    const snapshot=state.data, session=state.session, csrf=state.csrf;
+    const currentOwner=()=>Boolean(snapshot?.improvementQueueAvailable===true && snapshot===state.data &&
+      session===state.session && csrf && csrf===state.csrf && csrf===session?.csrf &&
+      snapshot.workspace?.id && snapshot.workspace.id===session?.workspace?.id && snapshot.user?.id &&
+      snapshot.user.id===session?.user?.id && snapshot.user.role==='owner' && session.user.role==='owner');
+    window.RunvaraImprovementQueue?.mount($('#improvement-queue'),{
+      currentOwner,workspaceId:snapshot?.workspace?.id,
+      load:()=>request('/api/improvements',{isCurrent:currentOwner}),
+      decide:(action,input)=>request('/api/improvements/'+action,{method:'POST',body:JSON.stringify(input),isCurrent:currentOwner}),
+      copy:text=>navigator.clipboard.writeText(text)
+    });
     window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), dashboard.businessMemory, document, memoryOwnerHandlers(dashboard.businessMemory));
     window.RunvaraDispatchMemoryUI?.render($('#pulse-dispatch-memory'), dashboard.dispatchMemory, document);
     window.RunvaraDispatchMemoryUI?.renderStock($('#pulse-stock-memory'), dashboard.stockMemory, document);
