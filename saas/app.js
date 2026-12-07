@@ -1307,6 +1307,9 @@
   }
 
   function renderCommandPulse(dashboard) {
+    window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), dashboard.businessMemory, document);
+    window.RunvaraDispatchMemoryUI?.render($('#pulse-dispatch-memory'), dashboard.dispatchMemory, document);
+    window.RunvaraDispatchMemoryUI?.renderStock($('#pulse-stock-memory'), dashboard.stockMemory, document);
     const snapshotAt = Date.parse(dashboard.generatedAt);
     $('#command-pulse-snapshot').textContent = Number.isFinite(snapshotAt) ?
       'Snapshot calculated ' + pulseTime.format(snapshotAt) + ' UTC · not a source sync' : 'Snapshot time unavailable';

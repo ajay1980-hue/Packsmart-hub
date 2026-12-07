@@ -46,7 +46,8 @@ import {
   normalizeApprovalRequest,
   onboardingState
 } from './lib/operations.mjs';
-import { addAudit, createStore, getOrSeed, seedWorkspaceState } from './lib/store.mjs';
+import { addAudit, createStore, getOrSeed, seedWorkspaceState, isLocalFileStore } from './lib/store.mjs';
+import { projectBusinessMemory } from './lib/business-memory.mjs';
 import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs';
 import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
 import { configureAutopilot, controlSnapshot, detectExceptions, detectOpportunities, ensureControl, governedApproval, modifyApproval, putDecision, requestOpportunityApproval, setExceptionStatus } from './lib/control.mjs';
@@ -128,6 +129,7 @@ const STATIC_FILES = new Map([
   ['/', ['saas/index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['saas/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['saas/app.js', 'text/javascript; charset=utf-8']],
+  ['/dispatch-memory-ui.js', ['saas/dispatch-memory-ui.js', 'text/javascript; charset=utf-8']],
   ['/shopify-runtime-renewal-ui.js', ['saas/shopify-runtime-renewal-ui.js', 'text/javascript; charset=utf-8']],
   ['/approval-request-ui.js', ['saas/approval-request-ui.js', 'text/javascript; charset=utf-8']],
   ['/maintenance-approval-ui.js', ['saas/maintenance-approval-ui.js', 'text/javascript; charset=utf-8']],
@@ -408,6 +410,49 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   if (contentPilot !== null) assertContentPilotConfiguration(contentPilot, governedRecordStage);
   const costSourceStage = createCostSourceStage(env);
   const store = options.store || createStore(env, { fetchImpl: options.fetchImpl });
+  const dispatchMemoryRehearsal = options.dispatchMemoryRehearsal ?? null;
+  const stockMemoryRehearsal = options.stockMemoryRehearsal ?? null;
+  const businessMemoryRehearsal = options.businessMemoryRehearsal ?? false;
+  if (typeof businessMemoryRehearsal !== 'boolean') throw new Error('Invalid memory fixture mode');
+  if ((dispatchMemoryRehearsal !== null || stockMemoryRehearsal !== null || businessMemoryRehearsal) &&
+      (env.NODE_ENV !== 'test' || !isLocalFileStore(store) || env.SUPABASE_URL || env.SUPABASE_SERVICE_ROLE_KEY || options.schedulerEnabled !== false ||
+       options.agentOpsEnabled !== false ||
+       (dispatchMemoryRehearsal !== null && typeof dispatchMemoryRehearsal.queue !== 'function') ||
+       (stockMemoryRehearsal !== null && typeof stockMemoryRehearsal !== 'function'))) {
+    throw new Error('Dispatch memory requires a local test fixture');
+  }
+  function withRehearsalMemory(payload, auth, req) {
+    if ((!dispatchMemoryRehearsal && !stockMemoryRehearsal && !businessMemoryRehearsal) || auth.user.role !== 'owner' ||
+      auth.user.passwordChangeRequired || auth.state.workspace.id !== auth.session.workspaceId ||
+      req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') return payload;
+    const workspaceId=auth.state.workspace.id, now=Date.now(), updates={};
+    if (businessMemoryRehearsal) {
+      try { updates.businessMemory=projectBusinessMemory(auth.state,now); }
+      catch { updates.businessMemory={schema:'business-memory-display/v1',coverage:'unavailable',actions:[],completed:[]}; }
+    }
+    try {
+      const source=dispatchMemoryRehearsal?.queue(workspaceId,now);
+      if (source?.schema==='dispatch-memory/v1' && ['recorded_jobs','partial'].includes(source.coverage) &&
+        Array.isArray(source.items)) {
+        const items=source.items.slice(0,200).map(({orderRef,owner,dueAt,status,urgency,nextAction})=>
+          ({orderRef,owner,dueAt,status,urgency,nextAction}));
+        updates.dispatchMemory={schema:source.schema,coverage:source.coverage,items};
+      }
+    } catch { /* No data is safer than a fabricated empty state. */ }
+    try {
+      const plans=stockMemoryRehearsal?.(workspaceId,now);
+      const permitted=new Set(['check_reorder_threshold','check_available_stock','check_supplier_follow_up',
+        'review_reorder','review_supplier_follow_up']);
+      if (Array.isArray(plans) && plans.length<=50 && plans.every(plan=>plan?.workspaceId===workspaceId &&
+        plan.schema==='runvara-stock-memory-plan/v1' && plan.externalWrites===false &&
+        typeof plan.sku==='string' && Array.isArray(plan.suggestions) && plan.suggestions.length<=5)) {
+        updates.stockMemory={schema:'stock-memory-display/v1',items:plans.flatMap(plan=>plan.suggestions
+          .filter(row=>row?.execution==='review_only' && permitted.has(row.code) && typeof row.reason==='string')
+          .map(({reason,code})=>({sku:plan.sku,reason,code})))};
+      }
+    } catch { /* No data is safer than a fabricated empty state. */ }
+    return Object.keys(updates).length?{...payload,dashboard:{...payload.dashboard,...updates}}:payload;
+  }
   if(startupPolicy.quietOwnerProductReadiness&&(store.provider!=='supabase'||typeof store.getIdentity!=='function'||typeof store.getOwnerProductReadiness!=='function')) {
     throw Object.assign(new Error('Owner product readiness requires bounded identity and product readers'),{code:'QUIET_OWNER_PRODUCT_READINESS_UNAVAILABLE'});
   }
@@ -1923,7 +1968,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
               brief: { ...payload.brief, transient: true } }); return;
           }
           if (locks.has(auth.session.workspaceId) || auth.state.controlSignature === briefSourceSignature(auth.state)) {
-            send(res, 200, bootstrapPayload(auth.state, auth.user, auth.session.csrf)); return;
+            send(res, 200, withRehearsalMemory(bootstrapPayload(auth.state, auth.user, auth.session.csrf), auth, req)); return;
           }
           const payload = await withWorkspaceLock(auth.session.workspaceId, async () => {
             const state = await store.get(auth.session.workspaceId);
@@ -1938,7 +1983,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             if (controlChanged || !briefIdsBefore.has(payload.brief.id)) await store.save(auth.session.workspaceId, state);
             return payload;
           });
-          send(res, 200, payload);
+          send(res, 200, withRehearsalMemory(payload, auth, req));
           return;
         }
 

@@ -1,0 +1,215 @@
+// Local qualification of one journal inside the existing FileStore workspace.
+// No HTTP ingestion, production issuer, provider calls or execution permissions.
+import {createHash} from 'node:crypto';
+import {isLocalFileStore} from './store.mjs';
+import {evidenceInWorkspace} from './business-evidence-scope.mjs';
+import {planStockFromSources} from './business-memory-stock-sources.mjs';
+import {classifyMarketingOrderEvidence} from './marketing-order-evidence.mjs';
+
+const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
+const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=8.64e15;
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
+  Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const hash=x=>createHash('sha256').update(JSON.stringify(canonical(x))).digest('hex');
+const fail=code=>{throw Object.assign(new Error(code),{code});};
+const fields={
+  stock:['sku','locationId','sourceKind','authorRole','quantity','unit','inventoryBasis','coverage','assignee','dueAt','status'],
+  payment:['provider','account','orderId','transactionId','mode','status','amountPence','currency','paidAt'],
+  attribution:['provider','account','orderId','transactionId','actionId','actionAt','linkedAt'],
+  promise:['orderRef','owner','dueAt'],
+  label:['orderRef','booking','bookedAt'],
+  handover:['orderRef','booking','stage'],
+  rule:['code','owner','dueAt'],
+  prompt:['actionId','version','urgency']
+};
+const sources={stock:['confirmed_owner_rule','verified_count','confirmed_owner_supplier_decision'],
+  payment:['verified_payment_read'],attribution:['verified_order_action_receipt','click_correlation'],
+  promise:['verified_owner_commitment'],label:['verified_paid_booking'],handover:['verified_carrier_tracking'],
+  rule:['verified_owner_decision'],prompt:['local_prompt_acknowledgement']};
+const empty=()=>({schema:'runvara-business-memory/v1',entries:[]});
+function journal(state){
+  const j=state.businessMemory??empty();
+  if(j.schema!=='runvara-business-memory/v1'||!Array.isArray(j.entries)||j.entries.length>2000) fail('MEMORY_UNAVAILABLE');
+  return j;
+}
+function owner(state,session){
+  if(!state||!session||state.workspace.id!==session.workspaceId||!evidenceInWorkspace(state,session.workspaceId)) fail('MEMORY_SCOPE_DENIED');
+  const matches=state.users.filter(u=>u.id===session.userId);
+  const u=matches[0];
+  if(matches.length!==1||u.role!=='owner'||u.active!==true||u.passwordChangeRequired||u.sessionVersion!==session.sessionVersion) fail('MEMORY_OWNER_REQUIRED');
+}
+function validate(row,w,now){
+  const allowed=['id','workspaceId','kind','subject','observedAt','receivedAt','expiresAt','supersedes','certainty','sourceRef','sourceKind','value'];
+  if(!row||Object.keys(row).some(k=>!allowed.includes(k))||row.workspaceId!==w||!evidenceInWorkspace(row,w)||
+    ![row.id,row.subject,row.sourceRef].every(key)||!Object.hasOwn(fields,row.kind)||!sources[row.kind].includes(row.sourceKind)||
+    !time(now)||!time(row.observedAt)||!time(row.receivedAt)||row.observedAt>row.receivedAt||row.receivedAt>now||
+    !(row.expiresAt===null||time(row.expiresAt)&&row.expiresAt>row.observedAt)||
+    !(row.supersedes===null||key(row.supersedes))||!['verified','uncertain'].includes(row.certainty)||
+    !row.value||Array.isArray(row.value)||Object.keys(row.value).some(k=>!fields[row.kind].includes(k))) fail('MEMORY_RECORD_INVALID');
+  // Structured identifiers and numbers only: never retain inbox text or secrets.
+  for(const [k,v] of Object.entries(row.value)) if(typeof v==='string'?!key(v):!Number.isSafeInteger(v)||v<0) fail('MEMORY_VALUE_INVALID');
+  const v=row.value;
+  const numeric=new Set(['quantity','dueAt','bookedAt','paidAt','actionAt','linkedAt','amountPence']);
+  for(const [name,value] of Object.entries(v)) {
+    if(numeric.has(name)?!Number.isSafeInteger(value):!key(value)) fail('MEMORY_VALUE_INVALID');
+    if(name.endsWith('At')&&!time(value)) fail('MEMORY_VALUE_INVALID');
+  }
+  const required={stock:['sku','locationId','sourceKind'],payment:['provider','account','orderId','transactionId','mode','status','amountPence','currency','paidAt'],
+    attribution:['provider','account','orderId','transactionId','actionId','actionAt','linkedAt'],promise:['orderRef','owner','dueAt'],
+    label:['orderRef','booking','bookedAt'],handover:['orderRef','booking','stage'],rule:['code','owner','dueAt'],prompt:['actionId','version','urgency']};
+  if(required[row.kind].some(k=>!Object.hasOwn(v,k))) fail('MEMORY_VALUE_INVALID');
+  if(row.kind==='stock'&&(v.sourceKind!==row.sourceKind||row.subject!==v.sku+':'+v.locationId)) fail('MEMORY_VALUE_INVALID');
+  if(row.kind==='promise'&&(!time(v.dueAt)||v.dueAt<row.observedAt)||row.kind==='label'&&(!time(v.bookedAt)||v.bookedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
+  if(row.kind==='payment'&&(!time(v.paidAt)||v.paidAt>row.observedAt)||row.kind==='attribution'&&(!time(v.actionAt)||!time(v.linkedAt)||v.actionAt>v.linkedAt||v.linkedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
+  if(row.kind==='rule'&&!['review_shipping','review_pricing','review_process'].includes(v.code)) fail('MEMORY_VALUE_INVALID');
+  if(Buffer.byteLength(JSON.stringify(row))>4096) fail('MEMORY_RECORD_TOO_LARGE');
+  return structuredClone(row);
+}
+const topic=r=>JSON.stringify([r.kind,r.subject,r.kind==='stock'?r.sourceKind:null]);
+function historySummary(row){
+  const v=row.value;
+  if(row.kind==='stock'){
+    if(row.sourceKind==='confirmed_owner_rule')return `Reorder threshold: ${v.quantity??'unknown'} ${v.unit??'units unknown'}.`;
+    if(row.sourceKind==='confirmed_owner_supplier_decision')return `Supplier decision: ${v.status??'unknown'}; owner: ${v.assignee??'unassigned'}.`;
+    return `Stock observation: ${v.quantity??'unknown'} ${v.unit??'units unknown'}; basis: ${v.inventoryBasis??'unknown'}.`;
+  }
+  if(row.kind==='rule')return ({review_shipping:'Review shipping',review_pricing:'Review pricing',review_process:'Review operating process'})[v.code]+`; owner: ${v.owner}.`;
+  if(row.kind==='promise')return `Dispatch commitment: ${v.orderRef}; owner: ${v.owner}.`;
+  if(row.kind==='label')return `Paid booking: ${v.booking}; handover still needs carrier evidence.`;
+  if(row.kind==='handover')return `Carrier evidence: ${v.stage}; booking: ${v.booking}.`;
+  if(row.kind==='payment')return `Payment observation: ${v.mode}, ${v.status}; order: ${v.orderId}.`;
+  if(row.kind==='attribution')return `Order/action association: ${v.actionId}; not evidence of causation.`;
+  return '';
+}
+function correctionValid(row,old){
+  if(!old||topic(old)!==topic(row)||old.observedAt>=row.observedAt)return false;
+  const stable=['payment','attribution'].includes(row.kind)?['provider','account','orderId']:['promise','label','handover'].includes(row.kind)?['orderRef']:[];
+  return stable.every(k=>old.value[k]===row.value[k]);
+}
+function resolution(rows,now){
+  if(!rows.length)return {status:'missing',rows:[]};
+  const superseded=new Set(rows.map(r=>r.supersedes).filter(Boolean));
+  const heads=rows.filter(r=>!superseded.has(r.id));
+  if(heads.length!==1)return {status:'conflict',rows:heads};
+  const head=heads[0];
+  return {status:head.certainty!=='verified'?'uncertain':head.expiresAt!==null&&head.expiresAt<=now||
+    head.kind==='stock'&&head.sourceKind==='verified_count'&&now-head.observedAt>86400000?'stale':'current',rows:heads,head};
+}
+
+export function projectBusinessMemory(state,now){
+  const w=state.workspace.id,j=journal(state),groups=new Map();
+  // Revalidate persisted bytes. Corrupt or foreign records fail closed, never leak.
+  const ids=new Map();
+  for(const row of j.entries){
+    validate(row,w,now);
+    if(ids.has(row.id)||row.supersedes&&!correctionValid(row,ids.get(row.supersedes)))fail('MEMORY_HISTORY_INVALID');
+    ids.set(row.id,row);
+    if(!groups.has(topic(row)))groups.set(topic(row),[]);groups.get(topic(row)).push(row);
+  }
+  const results=new Map([...groups].map(([k,rows])=>[k,resolution(rows,now)]));
+  const by=(kind,subject)=>results.get(JSON.stringify([kind,subject,null]))??resolution([],now);
+  const current=kind=>[...results.values()].filter(r=>r.status==='current'&&r.head.kind===kind).map(r=>r.head);
+  const actions=[],completed=[];
+  function add(subject,code,reason,assignee,dueAt,rows,status='proposed'){
+    const actionId=hash([w,subject,code]),version=hash(rows.map(r=>[r.id,hash(r)]).sort());
+    const urgency=dueAt===null?'review':now>=dueAt?'overdue':dueAt-now<=86400000?'due_soon':'upcoming';
+    const acknowledged=j.entries.some(r=>r.kind==='prompt'&&r.value.actionId===actionId&&r.value.version===version&&r.value.urgency===urgency);
+    actions.push({actionId,version,subject,code,reason,owner:assignee??'Owner to assign',dueAt,urgency,status,
+      priority:status==='blocked'?0:urgency==='overdue'?1:urgency==='due_soon'?2:3,
+      sources:[...new Set(rows.map(r=>r.sourceRef))].sort(),observedAt:rows.length?Math.max(...rows.map(r=>r.observedAt)):null,
+      promptDue:!acknowledged&&urgency!=='upcoming',approval:'Review only; separate approval required for external action',executionAllowed:false});
+  }
+  for(const [k,r] of results){
+    if(r.status!=='current'&&!['prompt','stock','label','handover'].includes(r.rows[0]?.kind))add(r.rows[0].subject,'check_'+r.rows[0].kind,
+      'Check '+r.rows[0].kind+' evidence: '+r.status+'.',null,null,r.rows,'blocked');
+  }
+  for(const p of current('promise')){
+    const label=by('label',p.subject),scan=by('handover',p.subject),v=p.value;
+    const l=label.status==='current'?label.head:null,s=scan.status==='current'?scan.head:null;
+    if(!['current','missing'].includes(label.status)||l&&(l.value.orderRef!==v.orderRef||l.value.bookedAt<p.observedAt)){
+      add(p.subject,'check_label','Check the current booking evidence before obtaining or replacing postage.',v.owner,v.dueAt,[p,...label.rows],'blocked');continue;
+    }
+    if(!['current','missing'].includes(scan.status)){
+      add(p.subject,'check_handover','Check stale, uncertain or conflicting carrier evidence before closing this dispatch.',v.owner,v.dueAt,[p,...scan.rows],'blocked');continue;
+    }
+    const handed=l&&s&&l.value.orderRef===v.orderRef&&s.value.orderRef===v.orderRef&&s.value.booking===l.value.booking&&
+      l.value.bookedAt>=p.observedAt&&s.observedAt>=l.value.bookedAt&&
+      ['drop_off_scanned','carrier_collected','carrier_in_transit','delivered'].includes(s.value.stage);
+    if(handed){completed.push({subject:p.subject,status:'completed',reason:'Matching current carrier scan verified.',source:s.sourceRef,observedAt:s.observedAt});continue;}
+    const validLabel=l&&l.value.orderRef===v.orderRef&&l.value.bookedAt>=p.observedAt;
+    add(p.subject,validLabel?'handover':'prepare_label',validLabel?'Paid label ready; handover remains unverified. Obtain the matching carrier scan.':
+      'Prepare the parcel and review approved postage. No verified current label.',v.owner,v.dueAt,[p,...(l?[l]:[])]);
+  }
+  const stocks=[...new Set(j.entries.filter(r=>r.kind==='stock').map(r=>r.subject))];
+  for(const subject of stocks){
+    const all=j.entries.filter(r=>r.kind==='stock'&&r.subject===subject);
+    const records=all.map(r=>({...r.value,workspaceId:w,recordId:r.id,sourceRef:r.sourceRef,observedAt:r.observedAt,receivedAt:r.receivedAt,
+      supersedes:r.supersedes,expiresAt:r.expiresAt,...(r.certainty==='uncertain'?{observedAt:null}:{})}));
+    const plan=planStockFromSources({workspaceId:w,sku:all[0].value.sku,locationId:all[0].value.locationId,sourceRows:records,now});
+    if(!plan){add(subject,'check_stock','Stock evidence exceeds the review limit. Check the retained records.',null,null,all,'blocked');continue;}
+    for(const suggestion of plan?.suggestions??[]){
+      const evidence=all.filter(r=>suggestion.evidence.includes(r.sourceRef));
+      const supplier=resolution(all.filter(r=>r.sourceKind==='confirmed_owner_supplier_decision'),now);
+      add(subject,suggestion.code,suggestion.reason,suggestion.code==='review_supplier_follow_up'?supplier.head?.value.assignee:null,
+        suggestion.code==='review_supplier_follow_up'?supplier.head?.value.dueAt??null:null,evidence.length?evidence:all,
+        suggestion.code.startsWith('check_')?'blocked':'proposed');
+    }
+  }
+  for(const r of current('rule'))add(r.subject,r.value.code,'Review the current owner rule; no action has been executed.',r.value.owner,r.value.dueAt,[r]);
+  const orderIdentity=r=>JSON.stringify([r.value.provider,r.value.account,r.value.orderId]);
+  // A duplicate observation under another subject cannot bypass an uncertain
+  // correction or conflict for the same underlying order.
+  const blockedOrders=kind=>new Set([...results.values()].filter(r=>r.status!=='current'&&r.rows[0]?.kind===kind)
+    .flatMap(r=>r.rows.map(orderIdentity)));
+  const blockedPayments=blockedOrders('payment'),blockedLinks=blockedOrders('attribution');
+  const marketing=classifyMarketingOrderEvidence(w,{workspaceId:w,schema:'marketing-order-memory/v1',recorded:[],
+    orders:current('payment').filter(r=>!blockedPayments.has(orderIdentity(r))).map(r=>({...r.value,workspaceId:w,source:r.sourceKind,paymentRef:r.sourceRef})),
+    links:current('attribution').filter(r=>!blockedLinks.has(orderIdentity(r))).map(r=>({...r.value,workspaceId:w,source:r.sourceKind,receiptRef:r.sourceRef}))},now);
+  if(!marketing)fail('MEMORY_REVIEW_LIMIT');
+  if(marketing.conflicts||marketing.unverified)add('marketing','check_payments','Check conflicting or unverified payment evidence.',null,null,current('payment'),'blocked');
+  const unique=[...new Map(actions.map(a=>[a.actionId,a])).values()].sort((a,b)=>a.priority-b.priority||(a.dueAt??Infinity)-(b.dueAt??Infinity)||a.actionId.localeCompare(b.actionId));
+  return {schema:'business-memory-display/v1',mode:'local_synthetic',coverage:'recorded_evidence_only',actions:unique,completed,
+    marketing:{observedPaid:marketing.genuinePaid,testOrdersExcluded:marketing.testOrdersExcluded,unknownAttribution:marketing.unknownAttribution,
+      actionLinkedNotCausal:marketing.linkedOrders,conflictingOrdersExcluded:marketing.conflicts,descriptiveOnly:true},
+    history:j.entries.filter(r=>r.kind!=='prompt').map(r=>({id:r.id,kind:r.kind,subject:r.subject,source:r.sourceRef,observedAt:r.observedAt,summary:historySummary(r),
+      status:j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status})),externalWrites:false};
+}
+
+export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEnabled}={}){
+  if(!isLocalFileStore(store)||env?.NODE_ENV!=='test'||env.SUPABASE_URL||env.SUPABASE_SERVICE_ROLE_KEY||schedulerEnabled!==false||agentOpsEnabled!==false) fail('MEMORY_LOCAL_ONLY');
+  async function change(session,fn){
+    for(let attempt=0;attempt<4;attempt++){
+      const state=await store.get(session.workspaceId);owner(state,session);
+      const j=structuredClone(journal(state)),value=fn(j,state);
+      if(value===false)return false;
+      if(j.entries.length>2000||Buffer.byteLength(JSON.stringify(j))>1024*1024)fail('MEMORY_CAPACITY');
+      state.businessMemory=j;
+      try{await store.save(session.workspaceId,state);return value;}
+      catch(e){if(e.code!=='STATE_CONFLICT'||attempt===3)throw e;}
+    }
+  }
+  return Object.freeze({
+    async append(session,input,now){
+      const row=validate(input,session.workspaceId,now);if(row.kind==='prompt')fail('MEMORY_RECORD_INVALID');
+      return change(session,j=>{
+        const duplicate=j.entries.find(r=>r.id===row.id);
+        if(duplicate){if(hash(duplicate)!==hash(row))fail('MEMORY_EVENT_CONFLICT');return false;}
+        if(row.supersedes){const old=j.entries.find(r=>r.id===row.supersedes);
+          if(!correctionValid(row,old))fail('MEMORY_CORRECTION_INVALID');}
+        j.entries.push(row);return true;
+      });
+    },
+    async read(session,now){const s=await store.get(session.workspaceId);owner(s,session);return projectBusinessMemory(s,now);},
+    async acknowledge(session,{actionId,version,urgency},now){
+      return change(session,(j,state)=>{
+        const p=projectBusinessMemory(state,now),a=p.actions.find(x=>x.actionId===actionId&&x.version===version&&x.urgency===urgency);
+        if(!a||!a.promptDue)return false;
+        const id='ack_'+hash([actionId,version,urgency]);
+        if(j.entries.some(r=>r.id===id))return false;
+        j.entries.push({id,workspaceId:session.workspaceId,kind:'prompt',subject:actionId,observedAt:now,receivedAt:now,
+          expiresAt:null,supersedes:null,certainty:'verified',sourceRef:'local-owner-review',sourceKind:'local_prompt_acknowledgement',
+          value:{actionId,version,urgency}});return true;
+      });
+    }
+  });
+}

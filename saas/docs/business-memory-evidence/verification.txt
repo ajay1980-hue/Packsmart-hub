@@ -1,0 +1,70 @@
+RUNVARA BUSINESS MEMORY — LOCAL CANDIDATE VERIFICATION
+Recorded 07 December 2026 13:45:16 GMT (Europe/London)
+Base a6ca46c75537d57f8dfffc72ee161d21730a2b02
+Runtime Node v22.23.5; pinned project dependencies installed without scripts.
+
+FINAL FULL UNIT / INTEGRATION SUITE
+Command: node --test tests/*.test.mjs (working directory saas/server)
+Pinned compatibility source 601deebcc5c3fb86cd81bee85121368ff2643f05 fetched;
+verified tree 846d356fe85f1689b8361fbb46ddf09f997dbc33.
+Exit status: 0
+# tests 7158
+# suites 0
+# pass 7158
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 514650.318571
+
+FOCUSED MEMORY / EXISTING EVIDENCE REGRESSIONS
+52 passed, 0 failed, 0 skipped. This is a subset of the full suite, not an
+additional 52 independent checks. Files: business-memory, business-memory-decision,
+business-memory-stock-sources, dispatch-memory-rehearsal, marketing-order-evidence,
+learning-engine, impact-engine and business-evidence-scope (*.test.mjs).
+See focused-node22-tests.txt.
+
+SIGNED-IN CHROMIUM ACCEPTANCE
+node saas/server/tests/business-memory-browser-check.mjs: PASS
+Two synthetic workspaces, 390/1440px, retained signed sessions, forged workspace
+header, revoked owner, anonymous denial, corrected/stale/conflicting evidence,
+paid/test/unknown/non-causal attribution, duplicates, actual server-process
+restart, prompt acknowledgement, current-label-only completion, separate
+proposals/completions and no approval/execution controls.
+0 provider calls, 0 external browser requests, 0 browser mutations, 0 page errors.
+This tests the actual local Command Centre, not a standalone mock screen.
+See signed-in-browser.txt and the two screenshots.
+
+PRESERVED BROWSER MILESTONE
+node saas/server/tests/command-pulse-browser-check.mjs: PASS
+320/390/768/1440px; existing Signal Board, dispatch restart/isolation/current scan,
+physical stock versus allocation, supplier holds, startup and signed-out guards.
+See preserved-signal-board-browser.txt.
+
+STATIC / SAFETY CHECKS
+npm --prefix saas/server run check under Node 22: exit 0.
+Explicit node --check of business-memory.mjs and dispatch-memory-ui.js: exit 0.
+node saas/tests/saas-guard.test.cjs: passed for 15 products.
+git -c core.whitespace=cr-at-eol diff --check: clean (existing HTML uses CRLF).
+No project dependency or lockfile change.
+
+SUPERSEDED FAILURES
+First host-Node-24 broad run: 7150/7155 passed, 5 failed. One missing pinned Git
+fixture, three intentional Node-22 process qualification guards, one Shopify
+retry-hold assertion. After the fixture/runtime correction, the final full
+supported-runtime run above passed all 7158 tests, including the three newly
+added memory regressions. Targeted Shopify/cutover and persistence rechecks also
+passed; they are not counted again in the full total.
+
+READINESS LIMIT
+Local synthetic core qualification only. No live connector attestation,
+Supabase memory persistence, production acceptance, backup verification,
+deployment, provider send or spending occurred. Remote CI and its other browser
+jobs were not run. Production remains on its existing artifact.
+
+NEXT ACTION
+Bind existing retained evidence through bounded authenticated source adapters,
+then qualify production-store compatibility and an audited owner correction UI
+in an approved isolated environment. Do not activate live ingestion or external
+actions from a fixture source-kind string. See release notes for exact boundaries,
+resume commands and rollback. No new reminder or schedule was created.

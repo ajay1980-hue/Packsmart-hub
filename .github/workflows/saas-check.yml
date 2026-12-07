@@ -47,6 +47,8 @@ jobs:
         run: cd saas/server && npx playwright install --with-deps chromium
       - name: Verify Command Centre Signal Board with synthetic data
         run: node saas/server/tests/command-pulse-browser-check.mjs
+      - name: Verify shared business memory with two synthetic workspaces and process restart
+        run: node saas/server/tests/business-memory-browser-check.mjs
       - name: Verify owner workspace and bounded Shopify catalogue import with synthetic sources
         run: |
           node saas/server/tests/quiet-owner-workspace-browser-check.mjs

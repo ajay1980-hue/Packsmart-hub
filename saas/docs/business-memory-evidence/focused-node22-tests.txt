@@ -1,0 +1,322 @@
+TAP version 13
+# Subtest: foreign containers, rows and nested impacts cannot become local learning or realised value
+ok 1 - foreign containers, rows and nested impacts cannot become local learning or realised value
+  ---
+  duration_ms: 5.62394
+  type: 'test'
+  ...
+# Subtest: same-tenant verified sources retain full scope and source values
+ok 2 - same-tenant verified sources retain full scope and source values
+  ---
+  duration_ms: 6.163388
+  type: 'test'
+  ...
+# Subtest: conflicting duplicate outcome identities are excluded rather than choosing favourable first values
+ok 3 - conflicting duplicate outcome identities are excluded rather than choosing favourable first values
+  ---
+  duration_ms: 0.454293
+  type: 'test'
+  ...
+# Subtest: explicit malformed or foreign scope markers never disappear during aggregation
+ok 4 - explicit malformed or foreign scope markers never disappear during aggregation
+  ---
+  duration_ms: 0.496065
+  type: 'test'
+  ...
+# Subtest: ambiguous experiment IDs are excluded before verification or terminal-status filtering
+ok 5 - ambiguous experiment IDs are excluded before verification or terminal-status filtering
+  ---
+  duration_ms: 0.386232
+  type: 'test'
+  ...
+# Subtest: low stock produces one evidence-linked recommendation, not a purchase
+ok 6 - low stock produces one evidence-linked recommendation, not a purchase
+  ---
+  duration_ms: 2.549966
+  type: 'test'
+  ...
+# Subtest: explicit correction replaces the threshold; history does not compete
+ok 7 - explicit correction replaces the threshold; history does not compete
+  ---
+  duration_ms: 9.239695
+  type: 'test'
+  ...
+# Subtest: competing corrections or duplicate IDs hold off instead of picking a winner
+ok 8 - competing corrections or duplicate IDs hold off instead of picking a winner
+  ---
+  duration_ms: 0.303689
+  type: 'test'
+  ...
+# Subtest: stale counts and expired replacement rules do not trigger orders or revive prior rules
+ok 9 - stale counts and expired replacement rules do not trigger orders or revive prior rules
+  ---
+  duration_ms: 0.410848
+  type: 'test'
+  ...
+# Subtest: a missing or impossible revision chain does not silently promote a claim
+ok 10 - a missing or impossible revision chain does not silently promote a claim
+  ---
+  duration_ms: 0.430728
+  type: 'test'
+  ...
+# Subtest: false or cross-workspace stock and owner claims never influence recommendations
+ok 11 - false or cross-workspace stock and owner claims never influence recommendations
+  ---
+  duration_ms: 0.444939
+  type: 'test'
+  ...
+# Subtest: supplier due and completed are distinct; no contact capability
+ok 12 - supplier due and completed are distinct; no contact capability
+  ---
+  duration_ms: 0.206556
+  type: 'test'
+  ...
+# Subtest: future evidence or incomplete inputs fail closed
+ok 13 - future evidence or incomplete inputs fail closed
+  ---
+  duration_ms: 0.15572
+  type: 'test'
+  ...
+# Subtest: tiny virtual storefront allocation does not state physical capacity or trigger reorder
+ok 14 - tiny virtual storefront allocation does not state physical capacity or trigger reorder
+  ---
+  duration_ms: 2.610176
+  type: 'test'
+  ...
+# Subtest: a genuinely low fresh base-unit count gives one review prompt for the correct location
+ok 15 - a genuinely low fresh base-unit count gives one review prompt for the correct location
+  ---
+  duration_ms: 0.54656
+  type: 'test'
+  ...
+# Subtest: pack units, fuzzy coverage, reserved stock and foreign claims cannot be silently converted
+ok 16 - pack units, fuzzy coverage, reserved stock and foreign claims cannot be silently converted
+  ---
+  duration_ms: 0.744853
+  type: 'test'
+  ...
+# Subtest: fresh import time does not revive a stale physical observation
+ok 17 - fresh import time does not revive a stale physical observation
+  ---
+  duration_ms: 0.241007
+  type: 'test'
+  ...
+# Subtest: supplier offer and owner hold don’t create a due task; later exact owner commitment does
+ok 18 - supplier offer and owner hold don’t create a due task; later exact owner commitment does
+  ---
+  duration_ms: 0.325803
+  type: 'test'
+  ...
+# Subtest: malformed authoritative replacement does not revive an older physical count
+ok 19 - malformed authoritative replacement does not revive an older physical count
+  ---
+  duration_ms: 0.165675
+  type: 'test'
+  ...
+# Subtest: single existing workspace store retains corrections, paid deduplication, stock uncertainty and dispatch evidence
+ok 20 - single existing workspace store retains corrections, paid deduplication, stock uncertainty and dispatch evidence
+  ---
+  duration_ms: 293.178354
+  type: 'test'
+  ...
+# Subtest: restart and simultaneous delivery preserve one event and one prompt per evidence version and stage
+ok 21 - restart and simultaneous delivery preserve one event and one prompt per evidence version and stage
+  ---
+  duration_ms: 45.842264
+  type: 'test'
+  ...
+# Subtest: correction history is retained; expired, uncertain and competing heads do not resurrect old rule
+ok 22 - correction history is retained; expired, uncertain and competing heads do not resurrect old rule
+  ---
+  duration_ms: 50.061714
+  type: 'test'
+  ...
+# Subtest: foreign workspace, revoked owners, staff, hidden fields and changed replay identities are rejected
+ok 23 - foreign workspace, revoked owners, staff, hidden fields and changed replay identities are rejected
+  ---
+  duration_ms: 31.364142
+  type: 'test'
+  ...
+# Subtest: production, connected database and workers cannot enable the local engine
+ok 24 - production, connected database and workers cannot enable the local engine
+  ---
+  duration_ms: 8.280324
+  type: 'test'
+  ...
+# Subtest: a later verified action link changes attribution without counting the sale twice
+ok 25 - a later verified action link changes attribution without counting the sale twice
+  ---
+  duration_ms: 8.506798
+  type: 'test'
+  ...
+# Subtest: persisted corrupt foreign records fail closed rather than leaking
+ok 26 - persisted corrupt foreign records fail closed rather than leaking
+  ---
+  duration_ms: 21.938261
+  type: 'test'
+  ...
+# Subtest: uncertain correction blocks the old rule, malformed history fails closed and missing labels never become completed
+ok 27 - uncertain correction blocks the old rule, malformed history fails closed and missing labels never become completed
+  ---
+  duration_ms: 38.069292
+  type: 'test'
+  ...
+# Subtest: ambiguous label cannot recommend replacement postage; paid label or owner assertion is not carrier handover
+ok 28 - ambiguous label cannot recommend replacement postage; paid label or owner assertion is not carrier handover
+  ---
+  duration_ms: 18.336387
+  type: 'test'
+  ...
+# Subtest: priority is deterministic and acknowledged review does not grant approval or complete a job
+ok 29 - priority is deterministic and acknowledged review does not grant approval or complete a job
+  ---
+  duration_ms: 206.860638
+  type: 'test'
+  ...
+# Subtest: malformed typed values are rejected before storage or rendering
+ok 30 - malformed typed values are rejected before storage or rendering
+  ---
+  duration_ms: 10.496776
+  type: 'test'
+  ...
+# Subtest: duplicate observations cannot bypass an uncertain correction of the same paid order
+ok 31 - duplicate observations cannot bypass an uncertain correction of the same paid order
+  ---
+  duration_ms: 55.869386
+  type: 'test'
+  ...
+# Subtest: uncertain attribution correction keeps another observation of the same order non-causal and unknown
+ok 32 - uncertain attribution correction keeps another observation of the same order non-causal and unknown
+  ---
+  duration_ms: 34.682547
+  type: 'test'
+  ...
+# Subtest: keeps promises, responsibility and paid label open across a restart
+ok 33 - keeps promises, responsibility and paid label open across a restart
+  ---
+  duration_ms: 8.263489
+  type: 'test'
+  ...
+# Subtest: ignores buying a label, unverified sources, wrong order, future and superseded scans
+ok 34 - ignores buying a label, unverified sources, wrong order, future and superseded scans
+  ---
+  duration_ms: 9.773475
+  type: 'test'
+  ...
+# Subtest: deduplicates due prompts across restarts and escalates once when overdue
+ok 35 - deduplicates due prompts across restarts and escalates once when overdue
+  ---
+  duration_ms: 1.734158
+  type: 'test'
+  ...
+# Subtest: routine lookahead is silent before the due window
+ok 36 - routine lookahead is silent before the due window
+  ---
+  duration_ms: 0.914154
+  type: 'test'
+  ...
+# Subtest: Command Centre shows the recorded next action and clears it after a matching scan
+ok 37 - Command Centre shows the recorded next action and clears it after a matching scan
+  ---
+  duration_ms: 25.59974
+  type: 'test'
+  ...
+# Subtest: a delayed acknowledgment for a replaced label cannot suppress the new prompt
+ok 38 - a delayed acknowledgment for a replaced label cannot suppress the new prompt
+  ---
+  duration_ms: 1.780507
+  type: 'test'
+  ...
+# Subtest: legacy measurements remain visible and unqualified without committed publication proof
+ok 39 - legacy measurements remain visible and unqualified without committed publication proof
+  ---
+  duration_ms: 8.72392
+  type: 'test'
+  ...
+# Subtest: estimated approval financial impact and recommendations never become realised ROI
+ok 40 - estimated approval financial impact and recommendations never become realised ROI
+  ---
+  duration_ms: 0.267686
+  type: 'test'
+  ...
+# Subtest: impact evidence is tenant-local and duplicate evidence IDs are not double counted
+ok 41 - impact evidence is tenant-local and duplicate evidence IDs are not double counted
+  ---
+  duration_ms: 0.232654
+  type: 'test'
+  ...
+# Subtest: qualification does not trim or relabel malformed or foreign root scope
+ok 42 - qualification does not trim or relabel malformed or foreign root scope
+  ---
+  duration_ms: 0.612687
+  type: 'test'
+  ...
+# Subtest: legacy missing and explicit zero stay distinguishable without becoming qualified sums
+ok 43 - legacy missing and explicit zero stay distinguishable without becoming qualified sums
+  ---
+  duration_ms: 0.501954
+  type: 'test'
+  ...
+# Subtest: legacy reviewed samples never confer comparable learning priors
+ok 44 - legacy reviewed samples never confer comparable learning priors
+  ---
+  duration_ms: 6.844928
+  type: 'test'
+  ...
+# Subtest: one verified result remains descriptive and cannot set guidance
+ok 45 - one verified result remains descriptive and cannot set guidance
+  ---
+  duration_ms: 0.272774
+  type: 'test'
+  ...
+# Subtest: duplicate evidence IDs are not double counted and tenant identity stays local
+ok 46 - duplicate evidence IDs are not double counted and tenant identity stays local
+  ---
+  duration_ms: 0.43196
+  type: 'test'
+  ...
+# Subtest: genuine paid sale is retained, QA is excluded, attribution stays unknown
+ok 47 - genuine paid sale is retained, QA is excluded, attribution stays unknown
+  ---
+  duration_ms: 19.031407
+  type: 'test'
+  ...
+# Subtest: only exact scoped payment/action receipt can establish a noncausal link
+ok 48 - only exact scoped payment/action receipt can establish a noncausal link
+  ---
+  duration_ms: 0.847495
+  type: 'test'
+  ...
+# Subtest: repeat observations are deduplicated; conflicting payment identity is excluded
+ok 49 - repeat observations are deduplicated; conflicting payment identity is excluded
+  ---
+  duration_ms: 0.226946
+  type: 'test'
+  ...
+# Subtest: an exact committed result is not offered as new evidence on the next read
+ok 50 - an exact committed result is not offered as new evidence on the next read
+  ---
+  duration_ms: 0.299464
+  type: 'test'
+  ...
+# Subtest: zero-price, unverified and non-captured observations do not become sales
+ok 51 - zero-price, unverified and non-captured observations do not become sales
+  ---
+  duration_ms: 0.214518
+  type: 'test'
+  ...
+# Subtest: learning exposes only counts, never raw receipts, causality or a new permission
+ok 52 - learning exposes only counts, never raw receipts, causality or a new permission
+  ---
+  duration_ms: 1.192026
+  type: 'test'
+  ...
+1..52
+# tests 52
+# suites 0
+# pass 52
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1226.617688

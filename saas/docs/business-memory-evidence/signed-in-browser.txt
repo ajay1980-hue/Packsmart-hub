@@ -1,0 +1,1 @@
+PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; owner isolation and read-only approval boundary. 0 provider calls, 0 external browser requests, 0 browser mutations.
