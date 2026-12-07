@@ -77,3 +77,38 @@ test('reassigned work IDs need two fresh dispatch reopenings, including after re
   assert.equal(detectReopens(state, workspaceId)[0].occurrences.length, 2);
   assert.equal(state.workRecords[0].history.length, 10);
 });
+
+test('an omitted source preserves dispatch history and reopen cycles', () => {
+  const state = seed();
+  const row = recordWork(state, {id: 'same-job', status: 'IN PROGRESS'});
+  row.history.at(-1).at = row.updatedAt = new Date(initial + 5000).toISOString();
+  assert.equal(row.source, 'dispatch');
+  assert.equal(row.history.at(-1).source, 'dispatch');
+  assert.equal(row.history.at(-1).sourceChanged, undefined);
+  assert.equal(detectReopens(state, workspaceId)[0].occurrences.length, 2);
+});
+
+test('first known source is recorded without marking reassignment', () => {
+  const state = {};
+  recordWork(state, {id: 'job'});
+  const row = recordWork(state, {id: 'job', source: 'dispatch'});
+  assert.equal(Object.hasOwn(row.history[0], 'source'), false);
+  assert.equal(row.history[1].source, 'dispatch');
+  assert.equal(row.history[1].sourceChanged, undefined);
+});
+
+test('legacy dispatch history without source or markers retains both cycles', () => {
+  const state = seed();
+  state.workRecords[0].history = state.workRecords[0].history.map(({status, at}) => ({status, at}));
+  assert.equal(detectReopens(state, workspaceId)[0].occurrences.length, 2);
+});
+
+test('invalid evidence before a source change disqualifies later cycles', () => {
+  for (const invalid of [{workspaceId: 'another'}, {status: 'UNKNOWN'}, {at: '2026-12-06'}]) {
+    const state = seed();
+    const history = state.workRecords[0].history;
+    history[0].sourceChanged = true;
+    history.unshift({source: 'stock', status: 'PLANNED', at: new Date(initial - 1000).toISOString(), ...invalid});
+    assert.deepEqual(detectReopens(state, workspaceId), []);
+  }
+});

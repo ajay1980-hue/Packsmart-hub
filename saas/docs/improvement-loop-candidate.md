@@ -14,9 +14,10 @@ Detection reads structured dispatch work history. The production dispatch writer
 
 To disable the loop in a rehearsal, omit improvementLoopRehearsal and restart the local service. Preserve the workspace snapshot and improvementReviewAudit. For a code rollback, revert the improvement-loop commit on the isolated branch and rerun the existing brain acceptance harness. This retains the independent brain change in 130a98b.
 
-7 December follow-up: the work writer now marks source changes in retained history.
-The detector counts only cycles since the most recent marker. Twenty improvement
-tests passed, including a dispatch → stock → dispatch reassignment and JSON reload.
-Older records cannot reveal historical source changes that were never recorded.
-Production dispatch history coverage still needs verification. Roll back this
-follow-up by reverting its commit; retain the original history.
+7 December follow-up: each new history entry records its source when known.
+Updates inherit the previous source when omitted. Only a transition between two
+known, different sources starts a new counting window. The detector validates
+workspace membership, status and canonical timestamps throughout retained
+history before counting cycles from the latest source change. Legacy unmarked
+records use their full history. Unrecorded historical reassignments and
+production dispatch history coverage remain unverified.

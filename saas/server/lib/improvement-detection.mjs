@@ -18,8 +18,8 @@ function normalizeHistory(record, workspaceId) {
   if (record.source !== 'dispatch' || !Array.isArray(record.history) || !record.history.length) return null;
   const events = [];
   const seen = new Map();
-  const boundary = record.history.findLastIndex(event => event?.sourceChanged === true);
-  for (const event of record.history.slice(Math.max(0, boundary))) {
+  let boundary = 0;
+  for (const event of record.history) {
     if (!evidenceInWorkspace(event, workspaceId) || !statuses.has(event.status) || typeof event.at !== 'string') return null;
     const at = Date.parse(event.at);
     if (!Number.isFinite(at) || new Date(at).toISOString() !== event.at) return null;
@@ -28,10 +28,11 @@ function normalizeHistory(record, workspaceId) {
       continue;
     }
     if (events.length && events.at(-1).at >= at) return null;
+    if (event.sourceChanged === true) boundary = events.length;
     seen.set(at, event.status);
     events.push({at, status: event.status});
   }
-  return events.at(-1).status === record.status ? events : null;
+  return events.at(-1).status === record.status ? events.slice(boundary) : null;
 }
 
 export function detectReopens(state, workspaceId) {
