@@ -92,7 +92,7 @@
       add(li,'strong',a.subject+' · '+(a.status==='blocked'?'Needs checking':'Proposed')+' · '+urgency[a.urgency]);
       add(li,'p',a.reason);
       add(li,'p',a.owner+' · '+(a.dueAt===null?'Due date needs setting':date.format(a.dueAt)+' UK'));
-      const proof=add(li,'details','');add(proof,'summary','Supporting evidence');
+      const proof=add(li,'details','');proof.open=a.status==='blocked'&&['check_handover','check_label'].includes(a.code);add(proof,'summary','Supporting evidence');
       add(proof,'small',(a.sources.join(', ')||'Needs verification')+(a.observedAt===null?'':' · observed '+date.format(a.observedAt)+' UK'));
       add(li,'p',a.approval+(a.promptDue?' · Review pending':' · No repeat prompt'));
       if(controls&&a.promptDue){
@@ -102,7 +102,29 @@
     }
     if(feed.actions.length>20)add(target,'p',`Showing 20 of ${feed.actions.length} recorded actions.`);
     if(!feed.actions.length)add(target,'p','No next actions in the available records.');
-    if(feed.completed.length){add(target,'h4','Completed on verified evidence');for(const c of feed.completed)add(target,'p',c.subject+' · '+c.reason);}
+    if(feed.completed.length){
+      add(target,'h4','Completed on verified evidence');
+      const format={year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',
+        timeZone:'Europe/London',timeZoneName:'short'};
+      const seconds=new Intl.DateTimeFormat('en-GB',format);
+      const milliseconds=new Intl.DateTimeFormat('en-GB',{...format,fractionalSecondDigits:3});
+      function showTime(card,label,ms,field,stamp=seconds) {
+        if(!Number.isSafeInteger(ms)||ms<0||ms>8.64e15){add(card,'p',label+' time unavailable');return;}
+        const line=add(card,'p',label+' · '),time=add(line,'time',stamp.format(ms));
+        time.dateTime=new Date(ms).toISOString();time.dataset[field]='';
+      }
+      for(const c of feed.completed){
+        const card=add(target,'article','');card.dataset.memoryCompleted='';card.style.overflowWrap='anywhere';
+        add(card,'strong',c.subject);add(card,'p',c.reason);
+        add(card,'p',typeof c.source==='string'&&c.source?'Source · '+c.source:'Source unavailable');
+        const stamp=Number.isSafeInteger(c.eventObservedAt)&&Number.isSafeInteger(c.sourceObservedAt)&&
+          c.eventObservedAt!==c.sourceObservedAt&&Math.floor(c.eventObservedAt/1000)===Math.floor(c.sourceObservedAt/1000)
+          ?milliseconds:seconds;
+        showTime(card,'Matching scan',c.eventObservedAt,'memoryScanTime',stamp);
+        showTime(card,'Receipt observation',c.sourceObservedAt,'memoryReceiptTime',stamp);
+        if(c.eventObservedAt==null && c.observedAt!=null)showTime(card,'Record observed',c.observedAt,'memoryRecordTime');
+      }
+    }
     const reconciliation=feed.reconciliation;
     if(reconciliation?.schema==='business-memory-reconciliation/v1'&&Array.isArray(reconciliation.candidates)&&Array.isArray(reconciliation.items)){
       const section=add(target,'section','');section.dataset.memoryReconciliation='';section.style.overflowWrap='anywhere';add(section,'h4','Evidence reconciliation');

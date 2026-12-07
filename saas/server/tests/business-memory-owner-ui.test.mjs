@@ -71,3 +71,27 @@ test('history audit and evidence render as text and keep review separate from ap
   assert.match(target.textContent,/Recorded by owner-one/);assert.match(target.textContent,/Recorded by owner-two/);
   assert.match(target.textContent,/acknowledgements record review only/);
 });
+
+test('completion shows distinct carrier and receipt times; a legacy record only supplies its own timestamp',t=>{
+  const data=feed(),result={subject:'sample-parcel',reason:'Matching current carrier scan verified.',source:'carrier:<sample>',observedAt:now};
+  data.completed=[{...result,eventObservedAt:now-30000,sourceObservedAt:now-5000},result,
+    {...result,eventObservedAt:now-1,sourceObservedAt:now}];
+  data.actions=[{...action,actionId:'dispatch-check',subject:'sample-parcel',status:'blocked',code:'check_handover',
+    reason:'Current booking evidence needs checking.',sources:['carrier-receipt-1']},{...action,status:'blocked'}];
+  const {target}=setup(t,{data});
+  const [receipt,legacy,closeTimes]=target.querySelectorAll('[data-memory-completed]');
+  assert.equal(receipt.querySelector('[data-memory-scan-time]').dateTime,new Date(now-30000).toISOString());
+  assert.equal(receipt.querySelector('[data-memory-receipt-time]').dateTime,new Date(now-5000).toISOString());
+  assert.match(receipt.textContent,/carrier:<sample>/);
+  assert.equal(receipt.querySelector('sample'),null);
+  assert.equal(legacy.querySelectorAll('time').length,1);
+  assert.equal(legacy.querySelector('[data-memory-record-time]').dateTime,new Date(now).toISOString());
+  assert.match(legacy.textContent,/Matching scan time unavailable.*Receipt observation time unavailable/);
+  assert.doesNotMatch(receipt.querySelector('time').textContent,/\.123/);
+  assert.match(closeTimes.querySelector('[data-memory-scan-time]').textContent,/\.122/);
+  assert.match(closeTimes.querySelector('[data-memory-receipt-time]').textContent,/\.123/);
+  const proof=target.querySelector('[data-action-id="dispatch-check"] details');
+  assert.ok(proof.open);
+  assert.match(proof.textContent,/carrier-receipt-1/);
+  assert.equal(target.querySelector('[data-action-id="action-one"] details').open,false);
+});

@@ -242,7 +242,7 @@ try{
  }finally{await Promise.all([primary.ctx.close(),staleTab.ctx.close(),secondOwner.ctx.close()]);}
  // Actual server process termination, retained FileStore, new server process.
  await stop();await start();
- const restarted=await open(0);
+ let restarted=await open(0);
  try{
   await restarted.card.waitFor({state:'visible'});
   assert.match(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').textContent(),/No repeat prompt/);
@@ -262,18 +262,68 @@ try{
   assert.equal(staleReview.status,200);assert.equal(staleReview.body.changed,false);
   assert.equal(staleReview.body.businessMemory.actions.find(x=>x.actionId===retainedAction.actionId).promptDue,true,'old evidence cannot acknowledge the changed source');
   assert.match(await restarted.card.textContent(),/1 verified paid orders/);
+  // A prior acknowledgement covers only its exact evidence. A claimed scan
+  // for an unknown current booking must become a visible, actionable check.
+  const untouchedSecondMemory=structuredClone((await store.get(sessions[1].workspaceId)).businessMemory);
+  const unknownScan={...fixtures[0].scan,id:'unrecognised-booking-scan',sourceRef:'synthetic-unrecognised-booking-proof',supersedes:null,
+   value:{...fixtures[0].scan.value,booking:'unrecognised-booking'}};
+  assert.equal(await memory.append(sessions[0],unknownScan,Date.now()),true);
+  await restarted.page.reload({waitUntil:'networkidle'});
+  let dispatchFeed=(await snapshot(restarted.page)).dashboard.businessMemory;
+  const blockedDispatch=dispatchFeed.actions.find(action=>action.subject==='dispatch-one'&&action.code==='check_handover');
+  assert.ok(blockedDispatch,'conflicting current carrier evidence becomes an owner check');
+  assert.equal(blockedDispatch.status,'blocked');assert.equal(blockedDispatch.promptDue,true);assert.equal(blockedDispatch.executionAllowed,false);
+  assert.match(blockedDispatch.reason,/check which booking belongs to this dispatch/i);
+  for(const proof of [fixtures[0].promise.sourceRef,fixtures[0].labelNew.sourceRef,unknownScan.sourceRef])assert.ok(blockedDispatch.sources.includes(proof));
+  const blockedCard=restarted.card.locator('[data-action-id="'+blockedDispatch.actionId+'"]');
+  assert.match(await blockedCard.textContent(),/Review pending/);
+  const blockedProof=blockedCard.locator('details').filter({hasText:'Supporting evidence'});
+  assert.notEqual(await blockedProof.getAttribute('open'),null,'blocked evidence details open by default');
+  assert.equal(await blockedProof.locator('small').isVisible(),true,'supporting proof is visible to the owner');
+  for(const proof of blockedDispatch.sources)assert.ok((await blockedProof.locator('small').textContent()).includes(proof));
+  assert.equal(dispatchFeed.completed.length,0);
+  const dispatchReview=await acknowledgeThroughUi(restarted,blockedDispatch);
+  assert.equal(dispatchReview.status,200);assert.equal(dispatchReview.body.changed,true);
+  assert.equal(await memory.append(sessions[0],unknownScan,Date.now()),false,'exact duplicate carrier event is quiet');
+  await restarted.ctx.close();await stop();await start();restarted=await open(0);
+  await restarted.card.waitFor({state:'visible'});
+  dispatchFeed=(await snapshot(restarted.page)).dashboard.businessMemory;
+  const recoveredCheck=dispatchFeed.actions.find(action=>action.actionId===blockedDispatch.actionId);
+  assert.equal(recoveredCheck.version,blockedDispatch.version);assert.equal(recoveredCheck.promptDue,false);
+  assert.match(await restarted.card.locator('[data-action-id="'+blockedDispatch.actionId+'"]').textContent(),/No repeat prompt/);
+  const replacementLabel={...fixtures[0].labelNew,id:'label-current-corrected',sourceRef:'synthetic-current-booking-correction',
+   observedAt:now-7000,receivedAt:now-7000,supersedes:fixtures[0].labelNew.id,value:{...fixtures[0].labelNew.value,bookedAt:now-7500}};
+  assert.equal(await memory.append(sessions[0],replacementLabel,Date.now()),true);
+  await restarted.page.reload({waitUntil:'networkidle'});
+  const replacementCheck=(await snapshot(restarted.page)).dashboard.businessMemory.actions.find(action=>action.actionId===blockedDispatch.actionId);
+  assert.notEqual(replacementCheck.version,blockedDispatch.version,'replacement booking evidence changes the review version');
+  assert.equal(replacementCheck.promptDue,true);assert.ok(replacementCheck.sources.includes(replacementLabel.sourceRef));
+  assert.match(await restarted.card.locator('[data-action-id="'+replacementCheck.actionId+'"]').textContent(),/Review pending/);
+  assert.deepEqual((await store.get(sessions[1].workspaceId)).businessMemory,untouchedSecondMemory,'dispatch review and replacement are workspace-scoped');
   const carrierContext={subject:'dispatch-one',provider:'parcel2go',account:'synthetic-carrier',trackingRef:'current-tracking'};
   const oldReceipt=createSyntheticMemoryCarrierReceipt(carrierReceiptFixture(sessions[0].workspaceId,now,{old:true,capturedAt:Date.now()}));
   await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:oldReceipt}},Date.now());
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.equal((await snapshot(restarted.page)).dashboard.businessMemory.completed.length,0,'an old booking scan cannot clear the current dispatch');
   assert.ok((await snapshot(restarted.page)).dashboard.businessMemory.actions.some(x=>x.subject==='dispatch-one'));
-  const currentReceipt=createSyntheticMemoryCarrierReceipt(carrierReceiptFixture(sessions[0].workspaceId,now,{capturedAt:Date.now()}));
+  const currentReceiptInput=carrierReceiptFixture(sessions[0].workspaceId,now,{capturedAt:Date.now()});
+  currentReceiptInput.booking.bookedAt=replacementLabel.value.bookedAt;
+  const currentReceipt=createSyntheticMemoryCarrierReceipt(currentReceiptInput);
   await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:currentReceipt}},Date.now());
   assert.equal(await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:currentReceipt}},Date.now()),false,'duplicate matching carrier receipt is quiet');
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.equal(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').count(),0);
   assert.match(await restarted.card.textContent(),/Completed on verified evidence.*dispatch-one/s);
+  const completionFeed=(await snapshot(restarted.page)).dashboard.businessMemory;
+  const completedDispatch=completionFeed.completed.find(item=>item.subject==='dispatch-one');
+  assert.equal(completionFeed.actions.some(item=>item.subject==='dispatch-one'),false,'matching scan closes the dispatch check');
+  assert.equal(completedDispatch.eventObservedAt,currentReceiptInput.events[0].observedAt);
+  assert.equal(completedDispatch.sourceObservedAt,currentReceiptInput.capturedAt);
+  assert.ok(completedDispatch.eventObservedAt<completedDispatch.sourceObservedAt,'actual scan predates the later receipt read');
+  const completedCard=restarted.card.locator('[data-memory-completed]').filter({hasText:'dispatch-one'});
+  assert.equal(await completedCard.locator('[data-memory-scan-time]').getAttribute('datetime'),new Date(currentReceiptInput.events[0].observedAt).toISOString());
+  assert.equal(await completedCard.locator('[data-memory-receipt-time]').getAttribute('datetime'),new Date(currentReceiptInput.capturedAt).toISOString());
+  assert.deepEqual((await store.get(sessions[1].workspaceId)).businessMemory,untouchedSecondMemory,'matching closure does not affect the other workspace');
   const expiredAt=Date.now()-1;
   const corrected={...fixtures[0].rule,id:'shipping-rule-expired',sourceRef:'expired-rule-proof',observedAt:expiredAt-1,receivedAt:expiredAt-1,expiresAt:expiredAt,supersedes:correctedRule.id};
   await memory.append(sessions[0],corrected,Date.now());
@@ -506,7 +556,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; owner-visible conflicting-current-booking check with proof and a fresh prompt after prior acknowledgement, exact duplicate quiet after review/restart, replacement evidence reprompt, old-booking scan rejection and current-label-only completion with separate actual scan/read timestamps; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

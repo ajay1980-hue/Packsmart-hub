@@ -228,8 +228,11 @@ test('a same-ID booking correction later than the actual scan reopens dispatch d
   value:{...original.value,bookedAt:now-7000}},now+1);
  const p=await memory.read(session,now+1);
  assert.equal(p.completed.length,0,'the scan happened before the corrected booking, even though it was captured later');
- assert.equal(actionFor(p,'dispatch-one').code,'handover');
- assert.equal(actionFor(p,'dispatch-one').executionAllowed,false);
+ const check=actionFor(p,'dispatch-one');
+ assert.equal(check.code,'check_handover');
+ assert.equal(check.status,'blocked');
+ assert.ok(check.sources.includes('corrected-booking-time'));
+ assert.equal(check.executionAllowed,false);
 });
 
 test('paid label and pre-advice remain open; same booking ID in another tenant cannot supply proof of posting',async t=>{
@@ -343,4 +346,104 @@ test('a replacement booking committed during capture is reread before an old sca
  assert.equal(raced,true);assert.equal(after.completed.length,0);
  assert.equal(after.history.find(row=>row.id===replacement.id).status,'current');
  assert.ok(actionFor(after,'dispatch-one'));
+});
+
+test('adjusting an existing booking time before its scan requires a receipt for the corrected binding', async t => {
+ const {env, options, memory, session} = await setup(t);
+ await bookLabel(memory, session);
+ const raw = carrierSnapshot(session.workspaceId);
+ raw.events[0].observedAt = now - 6000;
+ const firstReceipt = createSyntheticMemoryCarrierReceipt(raw);
+ await captureCarrier(memory, session, firstReceipt);
+ assert.equal((await memory.read(session, now)).completed.length, 1);
+
+ // Both booking times precede the scan. Ordering or a reused booking ID
+ // alone cannot prove the retained receipt covers the corrected booking.
+ const label = memoryFixtures(session.workspaceId, now).label;
+ const correctedAt = raw.booking.bookedAt + 1000;
+ assert.ok(correctedAt < raw.events[0].observedAt);
+ await memory.append(session, {
+  ...label, id:'label-time-revised', sourceRef:'revised-time-proof', supersedes:label.id,
+  observedAt:now+1, receivedAt:now+1, value:{...label.value, bookedAt:correctedAt}
+ }, now+1);
+ const reopened = createLocalBusinessMemory({...options, store:createStore(env)});
+ const pending = await reopened.read(session, now+1);
+ assert.equal(pending.completed.length, 0);
+ const check = actionFor(pending,'dispatch-one');
+ assert.equal(check.code, 'check_handover');
+ assert.ok(check.sources.includes('revised-time-proof'));
+
+ const updatedReceipt = createSyntheticMemoryCarrierReceipt({
+  ...raw, capturedAt:now+2, booking:{...raw.booking, bookedAt:correctedAt}
+ });
+ await captureCarrier(reopened, session, updatedReceipt, now+2);
+ const verified = await reopened.read(session, now+2);
+ assert.equal(verified.completed.length, 1);
+ assert.equal(verified.completed[0].source, 'synthetic-carrier:'+updatedReceipt.reference);
+ assert.equal(actionFor(verified,'dispatch-one'), undefined);
+ const handovers = verified.history.filter(row=>row.kind==='handover');
+ assert.equal(handovers.find(row=>row.source==='synthetic-carrier:'+firstReceipt.reference).status, 'corrected');
+ assert.equal(handovers.find(row=>row.source==='synthetic-carrier:'+updatedReceipt.reference).status, 'current');
+});
+
+test('a legacy scan survives normal reads but cannot complete a later same-ID booking-time correction', async t => {
+ const {memory, session} = await setup(t);
+ const {label, oldScan} = memoryFixtures(session.workspaceId, now);
+ await memory.append(session, label, now);
+ await memory.append(session, oldScan, now);
+ const original = await memory.read(session, now);
+ assert.equal(original.completed[0].source, oldScan.sourceRef);
+
+ // This historical receipt has no normalized binding, but the journal
+ // records the material booking correction *after* its evidence.
+ const correctedAt = label.value.bookedAt + 1000;
+ assert.ok(correctedAt < oldScan.observedAt);
+ await memory.append(session, {
+  ...label, id:'legacy-time-correction', supersedes:label.id, sourceRef:'revised-legacy-label',
+  observedAt:now+1, receivedAt:now+1, value:{...label.value, bookedAt:correctedAt}
+ }, now+1);
+ const pending = await memory.read(session, now+1);
+ assert.equal(pending.completed.length, 0);
+ const check = actionFor(pending, 'dispatch-one');
+ assert.equal(check.code, 'check_handover');
+ assert.ok(check.sources.includes(oldScan.sourceRef));
+ assert.ok(check.sources.includes('revised-legacy-label'));
+
+ await memory.append(session, {
+  ...oldScan, id:'legacy-followup-scan', supersedes:oldScan.id, sourceRef:'carrier-followup-proof',
+  observedAt:now+2, receivedAt:now+2
+ }, now+2);
+ const verified = await memory.read(session, now+2);
+ assert.equal(verified.completed[0].source, 'carrier-followup-proof');
+ assert.equal(actionFor(verified, 'dispatch-one'), undefined);
+});
+
+test('restoring the identical booking requires a later carrier event, even after a new source read', async t => {
+ const {memory, session} = await setup(t);
+ const {label, labelNew} = memoryFixtures(session.workspaceId, now);
+ const source = carrierSnapshot(session.workspaceId);
+ await memory.append(session, label, now);
+ await captureCarrier(memory, session, createSyntheticMemoryCarrierReceipt(source));
+ assert.equal((await memory.read(session, now)).completed.length, 1);
+
+ await memory.append(session, {...labelNew, observedAt:now+1, receivedAt:now+1}, now+1);
+ const restored = {...label, id:'restored-original-booking', sourceRef:'restored-label-proof',
+  supersedes:labelNew.id, observedAt:now+2, receivedAt:now+2};
+ await memory.append(session, restored, now+2);
+ assert.equal((await memory.read(session, now+2)).completed.length, 0);
+
+ const reread = createSyntheticMemoryCarrierReceipt({...source, capturedAt:now+3});
+ await captureCarrier(memory, session, reread, now+3);
+ const pending = await memory.read(session, now+3);
+ assert.equal(pending.completed.length, 0, 'a new read of the pre-restoration scan cannot close the restored booking');
+ assert.equal(actionFor(pending, 'dispatch-one').code, 'check_handover');
+
+ const laterScan = {...source.events[0], id:'later-carrier-scan', proofRef:'new-in-transit-proof',
+  observedAt:now+4, stage:'carrier_in_transit'};
+ const fresh = createSyntheticMemoryCarrierReceipt({...source, capturedAt:now+5, events:[...source.events, laterScan]});
+ await captureCarrier(memory, session, fresh, now+5);
+ const completed = (await memory.read(session, now+5)).completed;
+ assert.equal(completed.length, 1);
+ assert.equal(completed[0].eventObservedAt, laterScan.observedAt);
+ assert.equal(completed[0].source, 'synthetic-carrier:'+fresh.reference);
 });

@@ -179,6 +179,101 @@ function resolution(rows,now){
   return {status:head.certainty!=='verified'?'uncertain':head.expiresAt!==null&&head.expiresAt<=now||
     head.kind==='stock'&&head.sourceKind==='verified_count'&&now-head.observedAt>86400000?'stale':'current',rows:heads,head};
 }
+// Only an explicit replacement for this order retires a different booking.
+// Resolve scan heads first so dropping a retired one cannot revive its predecessor.
+function applicableCarrierScans(scan, label, ids, now) {
+  if (!label?.supersedes || !scan.rows.length) return scan;
+  const retired = new Set();
+  for (let old = ids.get(label.supersedes); old; old = ids.get(old.supersedes)) {
+    if (old.certainty === 'verified' && old.value.orderRef === label.value.orderRef &&
+        old.value.booking !== label.value.booking) retired.add(old.value.booking);
+  }
+  const relevant = scan.rows.filter(row =>
+    row.certainty !== 'verified' || row.value.orderRef !== label.value.orderRef || !retired.has(row.value.booking));
+  return relevant.length === scan.rows.length ? scan : resolution(relevant, now);
+}
+
+// A normalized carrier receipt was verified against the booking in the journal
+// when it was captured. Checking the scan time alone cannot establish that an
+// amended booking was the one the carrier read.
+function sameBooking(a, b) {
+  return a.value.orderRef === b.value.orderRef && a.value.booking === b.value.booking &&
+    a.value.bookedAt === b.value.bookedAt;
+}
+
+function retainsBookingBasis(scan, label, labels, positions, ids) {
+  const captured = positions.get(scan.id);
+  if (!scan.sourceEvidence) {
+    // Legacy rows can arrive before their first paid label. A later explicit
+    // material correction, however, needs a fresh scan for the amended job.
+    return labels.every(row => {
+      const predecessor = ids.get(row.supersedes);
+      if (!predecessor || sameBooking(predecessor,row) && predecessor.certainty === row.certainty) return true;
+      return positions.get(row.id) < captured && row.observedAt <= scan.observedAt;
+    });
+  }
+  const earlier = labels.filter(row => positions.get(row.id) < captured);
+  const basis = resolution(earlier, scan.observedAt);
+  const matches = row => row.certainty === 'verified' && sameBooking(row,label);
+  if (basis.status !== 'current' || basis.head.receivedAt > scan.observedAt || !matches(basis.head) ||
+      labels.some(row => positions.get(row.id) >= captured && !matches(row))) return false;
+  // On A → B → A, a fresh read can still report the physical event from the
+  // first A. Only an event observed since reinstatement proves this dispatch.
+  const eventAt = scan.sourceEvidence.eventObservedAt;
+  if (eventAt === undefined) return true;
+  let seenMatchingBooking = false, previousMatched = false;
+  for (const row of earlier) {
+    const matched = matches(row);
+    if (matched && seenMatchingBooking && !previousMatched && eventAt < row.observedAt) return false;
+    if (matched) seenMatchingBooking = true;
+    previousMatched = matched;
+  }
+  return true;
+}
+
+function pairedCarrierIssue(promise, label, scan, receipt, positions, basisMatches) {
+  const row = scan.head, observation = receipt?.head, source = row?.sourceEvidence;
+  if (!label || !source || source.domain !== 'carrier' || !observation || !basisMatches ||
+      positions.get(promise.id) >= positions.get(row.id) ||
+      row.value.orderRef !== label.value.orderRef || row.value.booking !== label.value.booking) return null;
+  const other = observation.sourceEvidence;
+  if (other.identity !== source.collection || observation.value.collection !== source.collection ||
+      ['domain','provider','account','collection','binding','sourceObservedAt','snapshotDigest'].some(k => other[k] !== source[k])) return null;
+  const sameProblem = scan.status === 'uncertain' && receipt.status === 'uncertain' &&
+    observation.value.availability === 'unavailable' && row.value.stage === observation.value.reason;
+  const bothExpired = scan.status === 'stale' && receipt.status === 'stale' &&
+    observation.value.availability === 'available' && observation.value.reason === 'matching_synthetic_carrier_scan';
+  return sameProblem || bothExpired ? observation : null;
+}
+
+// Receipt reason codes are structured evidence. Use owner-facing descriptions
+// from this list rather than displaying arbitrary text as an instruction.
+function carrierIssueReason(reason, status) {
+  if (status === 'stale') return 'The carrier receipt is stale. Check a fresh receipt for the current order and booking.';
+  switch (reason) {
+    case 'carrier_scan_missing':
+      return 'The carrier receipt has no handover scan. Obtain a matching scan for the current order and booking.';
+    case 'booking_cancelled': case 'carrier_cancelled':
+      return 'The carrier receipt reports a cancellation. Reconcile the current booking before confirming dispatch.';
+    case 'booking_refunded': case 'carrier_refunded':
+      return 'The carrier receipt reports a refund. Reconcile the current booking before confirming dispatch.';
+    case 'carrier_returned_to_sender': case 'carrier_delivery_failed':
+      return 'The carrier receipt reports a return or failed delivery. Check the current parcel status with the matching tracking record.';
+    case 'booking_negative_evidence_unreconciled':
+      return 'An earlier carrier exception is unresolved. Reconcile it against the current booking and tracking record.';
+    case 'current_booking_binding_mismatch': case 'carrier_event_binding_mismatch':
+      return 'The carrier receipt does not match the current order, booking or tracking reference. Check the matching receipt.';
+    case 'carrier_event_time_invalid': case 'receipt_time_invalid':
+      return 'The carrier evidence has inconsistent times. Check the event against the booking time and receipt time.';
+    case 'carrier_event_conflict': case 'carrier_stage_conflict': case 'source_snapshot_conflict':
+      return 'The carrier records conflict. Reconcile the scans for the current booking before confirming dispatch.';
+    case 'receipt_stale':
+      return 'The carrier receipt is stale. Check a fresh receipt for the current order and booking.';
+    default:
+      return 'The carrier receipt leaves handover uncertain. Check a matching carrier scan for the current order and booking.';
+  }
+}
+
 function reconciliationCoverage(entries,collection){
   return entries.filter(row=>['receipt_observation','payment','handover'].includes(row.kind)&&row.sourceEvidence?.collection===collection)
     .map(row=>({id:row.id,version:hash(row),sourceObservedAt:row.sourceEvidence.sourceObservedAt,
@@ -241,7 +336,7 @@ function reconciliationCandidates(entries,workspaceId,now){
 export function projectBusinessMemory(state,now){
   const w=state.workspace.id,j=journal(state),groups=new Map();
   // Revalidate persisted bytes. Corrupt or foreign records fail closed, never leak.
-  const ids=new Map(),proposalBases=new Map(),reviewRows=new Map(),resolutionRows=new Map();
+  const positions=new Map(),ids=new Map(),proposalBases=new Map(),reviewRows=new Map(),resolutionRows=new Map();
   for(const [index,row] of j.entries.entries()){
     validate(row,w,now);
     if(ids.has(row.id)||row.supersedes&&!correctionValid(row,ids.get(row.supersedes))||
@@ -277,6 +372,7 @@ export function projectBusinessMemory(state,now){
       }
     }
     ids.set(row.id,row);
+    positions.set(row.id,index);
     if(!groups.has(topic(row)))groups.set(topic(row),[]);groups.get(topic(row)).push(row);
   }
   const results=new Map([...groups].map(([k,rows])=>[k,resolution(rows,now)]));
@@ -285,7 +381,7 @@ export function projectBusinessMemory(state,now){
   const actions=[],completed=[];
   function add(subject,code,reason,assignee,dueAt,rows,status='proposed'){
     const actionId=hash([w,subject,code]),facts=rows.map(r=>[r.id,hash(r)]).sort();
-    const version=hash(code==='check_retained_order'||rows.some(r=>r.sourceEvidence)?[facts,reason]:facts);
+    const version=hash(code==='check_retained_order'||code==='check_handover'||rows.some(r=>r.sourceEvidence)?[facts,reason]:facts);
     const urgency=dueAt===null?'review':now>=dueAt?'overdue':dueAt-now<=86400000?'due_soon':'upcoming';
     const acknowledged=j.entries.some(r=>r.kind==='prompt'&&r.value.actionId===actionId&&r.value.version===version&&r.value.urgency===urgency);
     actions.push({actionId,version,subject,code,reason,owner:assignee??'Owner to assign',dueAt,urgency,status,
@@ -301,28 +397,65 @@ export function projectBusinessMemory(state,now){
     const reason=r.status==='conflict'?'Check conflicting retained order observations before acting.':memoryOrderReviewReason(r.head,now);
     if(reason)add(r.rows[0].subject,'check_retained_order',reason,null,null,r.rows,'blocked');
   }
-  for(const r of results.values())if(r.rows[0]?.kind==='receipt_observation'){
+  const coveredCarrierIssues = new Set();
+  for (const promise of current('promise')) {
+    const {subject, value:{orderRef, owner, dueAt}} = promise;
+    const booking = by('label', subject);
+    const label = booking.status === 'current' ? booking.head : null;
+    if (!['current','missing'].includes(booking.status) ||
+        label && (label.value.orderRef !== orderRef || label.value.bookedAt < promise.observedAt)) {
+      add(subject, 'check_label', 'Check the current booking evidence before obtaining or replacing postage.',
+        owner, dueAt, [promise,...booking.rows], 'blocked');
+      continue;
+    }
+
+    const scan = applicableCarrierScans(by('handover',subject), label, ids, now);
+    const row = scan.head;
+    const source = row?.sourceEvidence;
+    const collection = source && hash([w,subject,source.provider,source.account]);
+    const basisMatches = row && label && (!source || collection === source.collection) &&
+      retainsBookingBasis(row,label,groups.get(topic(label)),positions,ids);
+    const scanTime = source?.eventObservedAt ?? row?.observedAt;
+    const proof = [promise,...booking.rows,...scan.rows];
+    let check;
+    if (!['current','missing'].includes(scan.status)) {
+      check = 'Check the ' + ({conflict:'conflicting',stale:'stale',uncertain:'uncertain'})[scan.status] +
+        ' carrier evidence against the current order and booking before closing this dispatch.';
+      const paired = source && pairedCarrierIssue(promise,label,scan,by('receipt_observation','carrier-source:'+collection),positions,basisMatches);
+      if (paired) {
+        check = carrierIssueReason(paired.value.reason, scan.status);
+        coveredCarrierIssues.add(paired.id);
+        proof.push(paired);
+      }
+    } else if (label && row) {
+      if (row.value.orderRef !== orderRef) {
+        check = 'The carrier scan identifies a different order. Check the order against the current booking.';
+      } else if (row.value.booking !== label.value.booking) {
+        check = 'The carrier scan does not match the current booking. Check which booking belongs to this dispatch.';
+      } else if (scanTime < label.value.bookedAt) {
+        check = 'The carrier scan predates the current booking. Check the booking time and obtain a matching carrier scan.';
+      } else if (!basisMatches) {
+        check = 'The carrier evidence does not establish handover for the current booking. Check the corrected booking against its own carrier scan.';
+      } else if (['cancelled','refunded','returned_to_sender','delivery_failed'].includes(row.value.stage)) {
+        check = carrierIssueReason('carrier_'+row.value.stage, scan.status);
+      } else if (['drop_off_scanned','carrier_collected','carrier_in_transit','delivered'].includes(row.value.stage)) {
+        completed.push({subject,status:'completed',reason:'Matching current carrier scan verified.',source:row.sourceRef,
+          observedAt:row.observedAt,...(source ? {eventObservedAt:source.eventObservedAt,sourceObservedAt:source.sourceObservedAt} : {})});
+        continue;
+      }
+    }
+    if (check) {
+      add(subject,'check_handover',check,owner,dueAt,proof,'blocked');
+    } else {
+      add(subject,label?'handover':'prepare_label',label?'Paid label ready; handover remains unverified. Obtain the matching carrier scan.':
+        'Prepare the parcel and review approved postage. No verified current label.',owner,dueAt,[promise,...booking.rows]);
+    }
+  }
+  for(const r of results.values())if(r.rows[0]?.kind==='receipt_observation'&&!coveredCarrierIssues.has(r.head?.id)){
     const v=r.head?.value;
     if(r.status!=='current'||v.availability!=='available')add(r.rows[0].subject,'check_source_evidence',
       `Check synthetic ${v?.domain??'receipt'} source: ${(['stale','conflict'].includes(r.status)?r.status:v?.reason??r.status).replaceAll('_',' ')}. Production binding remains unverified.`,
       null,null,r.rows,'blocked');
-  }
-  for(const p of current('promise')){
-    const label=by('label',p.subject),scan=by('handover',p.subject),v=p.value;
-    const l=label.status==='current'?label.head:null,s=scan.status==='current'?scan.head:null;
-    if(!['current','missing'].includes(label.status)||l&&(l.value.orderRef!==v.orderRef||l.value.bookedAt<p.observedAt)){
-      add(p.subject,'check_label','Check the current booking evidence before obtaining or replacing postage.',v.owner,v.dueAt,[p,...label.rows],'blocked');continue;
-    }
-    if(!['current','missing'].includes(scan.status)){
-      add(p.subject,'check_handover','Check stale, uncertain or conflicting carrier evidence before closing this dispatch.',v.owner,v.dueAt,[p,...scan.rows],'blocked');continue;
-    }
-    const handed=l&&s&&l.value.orderRef===v.orderRef&&s.value.orderRef===v.orderRef&&s.value.booking===l.value.booking&&
-      l.value.bookedAt>=p.observedAt&&(s.sourceEvidence?.eventObservedAt??s.observedAt)>=l.value.bookedAt&&
-      ['drop_off_scanned','carrier_collected','carrier_in_transit','delivered'].includes(s.value.stage);
-    if(handed){completed.push({subject:p.subject,status:'completed',reason:'Matching current carrier scan verified.',source:s.sourceRef,observedAt:s.observedAt});continue;}
-    const validLabel=l&&l.value.orderRef===v.orderRef&&l.value.bookedAt>=p.observedAt;
-    add(p.subject,validLabel?'handover':'prepare_label',validLabel?'Paid label ready; handover remains unverified. Obtain the matching carrier scan.':
-      'Prepare the parcel and review approved postage. No verified current label.',v.owner,v.dueAt,[p,...(l?[l]:[])]);
   }
   const stocks=[...new Set(j.entries.filter(r=>r.kind==='stock').map(r=>r.subject))];
   for(const subject of stocks){
@@ -441,17 +574,22 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
           }
           return null;
         };
-        const checkSource=(source,collection)=>{
+        const checkSource=(source,collection,binding,unavailable)=>{
           if(!source.scopeValid||!digest(collection)||!time(source.sourceObservedAt)||source.sourceObservedAt>now)fail('MEMORY_SOURCE_INVALID');
           const previous=heads(j.entries.filter(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection));
           if(previous.length>1)fail('MEMORY_SOURCE_CONFLICT');
           const old=previous[0];
           if(old&&source.sourceObservedAt<old.sourceEvidence.sourceObservedAt)fail('MEMORY_SOURCE_TIME_NOT_ADVANCED');
           const cutoff=reconciliationCutoff(source,collection);
+          // Replaying the same rejected read is still a rejection. Keep its
+          // specific reason instead of treating the existing conflict as new.
+          const repeatedRejection = unavailable && old?.value.availability === 'unavailable' &&
+            old.value.reason === source.reason && old.sourceEvidence.binding === binding &&
+            old.sourceEvidence.snapshotDigest === source.snapshotDigest && old.sourceEvidence.sourceObservedAt === source.sourceObservedAt;
           const conflicted=j.entries.some(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection&&
             /conflict/.test(r.value.reason)&&(cutoff===null||j.entries.indexOf(r)>cutoff.index))||
             old&&source.sourceObservedAt===old.sourceEvidence.sourceObservedAt&&source.snapshotDigest!==old.sourceEvidence.snapshotDigest;
-          return {conflicted:Boolean(conflicted),cutoff};
+          return {conflicted:Boolean(conflicted) && !repeatedRejection, repeatedRejection, cutoff};
         };
         const observe=(source,domain,collection,binding,available,reason)=>{
           const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
@@ -462,14 +600,14 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
         };
         if(Object.hasOwn(input,'payment')){
           const source={...inspectSyntheticPaymentReceipts(session.workspaceId,input.payment,now)};
-          const sourceCheck=checkSource(source,source.collection);
+          const binding=hash([session.workspaceId,source.provider,source.account]);
+          const sourceCheck=checkSource(source,source.collection,binding,!source.complete);
           if(sourceCheck.conflicted){source.complete=false;source.payments=[];source.reason='source_snapshot_conflict';}
           // Reader source identity is immutable fixture provenance; it is not a
           // statement that a live account has been authenticated.
           if(source.provider!=='shopify'||!key(source.account))fail('MEMORY_SOURCE_INVALID');
           const previous=heads(j.entries.filter(r=>r.kind==='payment'&&r.sourceEvidence?.collection===source.collection));
           const incoming=new Map((source.complete?source.payments:[]).map(r=>[r.subject,r]));
-          const binding=hash([session.workspaceId,source.provider,source.account]);
           for(const old of previous)if(!incoming.has(old.subject))incoming.set(old.subject,{identity:old.sourceEvidence.identity,subject:old.subject,
             sourceRef:'synthetic-payment:'+hash([source.snapshotDigest,old.subject,source.complete?'missing':'unavailable']),certainty:'uncertain',
             value:{...old.value,status:source.complete?'missing':'unavailable'}});
@@ -505,11 +643,13 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
           const l=label.head.value,expected={workspaceId:session.workspaceId,provider:c.provider,account:c.account,
             orderRef:l.orderRef,booking:l.booking,bookedAt:l.bookedAt,trackingRef:c.trackingRef};
           const source=inspectMemoryCarrierReceipt(c.receipt,expected,now),collection=hash([session.workspaceId,c.subject,c.provider,c.account]);
-          const sourceCheck=checkSource(source,collection),conflicted=sourceCheck.conflicted;
           const binding=hash([c.provider,c.account,c.trackingRef]),previous=heads(j.entries.filter(r=>r.kind==='handover'&&r.subject===c.subject));
+          const sameRejectedScan = source.status !== 'verified' && previous.length === 1 &&
+            previous[0].sourceEvidence?.identity === source.identity && previous[0].value.stage === source.reason;
+          const sourceCheck=checkSource(source,collection,binding,sameRejectedScan),conflicted=sourceCheck.conflicted;
           if(previous.some(r=>r.value.booking===l.booking&&r.sourceEvidence&&r.sourceEvidence.binding!==binding))fail('MEMORY_SOURCE_INVALID');
           let verified=source.status==='verified'&&!conflicted,reason=conflicted?'source_snapshot_conflict':source.reason;
-          if(j.entries.some(r=>r.kind==='handover'&&(sourceCheck.cutoff===null||j.entries.indexOf(r)>sourceCheck.cutoff.index)&&
+          if(!sourceCheck.repeatedRejection && j.entries.some(r=>r.kind==='handover'&&(sourceCheck.cutoff===null||j.entries.indexOf(r)>sourceCheck.cutoff.index)&&
             r.subject===c.subject&&r.value.booking===l.booking&&
             /cancelled|refunded|returned_to_sender|delivery_failed/.test(r.value.stage))){verified=false;reason='booking_negative_evidence_unreconciled';}
           const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
