@@ -34,7 +34,8 @@ for(const w of ['sample-packsmart','sample-second']){
 }
 let child,browser,base;
 const provider=[],external=[],writes=[],memoryPosts=[],pageErrors=[];
-const ownerPaths=new Set(['/api/business-memory/acknowledge','/api/business-memory/correct-rule']);
+const ownerPaths=new Set(['/api/business-memory/acknowledge','/api/business-memory/correct-rule',
+ '/api/business-memory/propose-reconciliation','/api/business-memory/review-reconciliation']);
 async function start(){
  child=fork(fileURLToPath(new URL('./business-memory-server-fixture.mjs',import.meta.url)),[file,secret],{stdio:['ignore','pipe','pipe','ipc']});
  child.on('message',m=>{if(m.providerCall)provider.push(m);});
@@ -82,6 +83,16 @@ async function acknowledgeThroughUi(view,action){
  await view.card.locator('[data-action-id="'+action.actionId+'"] [data-memory-acknowledge]').click();
  const response=await pending;return {status:response.status(),body:await response.json()};
 }
+async function proposeThroughUi(view,candidate){
+ const pending=view.page.waitForResponse(r=>r.url()===base+'/api/business-memory/propose-reconciliation'&&r.request().method()==='POST');
+ await view.card.locator('[data-memory-reconciliation-target="'+candidate.sourceId+'"] [data-memory-prepare-reconciliation]').click();
+ const response=await pending;return {status:response.status(),body:await response.json()};
+}
+async function reviewThroughUi(view,proposal){
+ const pending=view.page.waitForResponse(r=>r.url()===base+'/api/business-memory/review-reconciliation'&&r.request().method()==='POST');
+ await view.card.locator('[data-memory-reconciliation-id="'+proposal.id+'"] [data-memory-review-reconciliation]').click();
+ const response=await pending;return {status:response.status(),body:await response.json()};
+}
 function requestAction(a){return {actionId:a.actionId,version:a.version,urgency:a.urgency};}
 const evidenceDir=process.env.RUNVARA_DASHBOARD_EVIDENCE_DIR;
 try{
@@ -108,7 +119,7 @@ try{
    assert.match(await card.locator(':scope > details').filter({hasText:'Decision and evidence history'}).textContent(),/Reorder threshold: 100 each/);
    assert.match(await card.locator(':scope > details').filter({hasText:'Decision and evidence history'}).textContent(),/Reorder threshold: 20 each/);
    assert.ok(await card.locator('[data-memory-acknowledge]').count()>0,'bounded local review controls are present');
-   assert.equal(await card.locator('button:not([data-memory-acknowledge]):not([data-memory-correct-rule])').count(),0,'no approval or execution controls');
+   assert.equal(await card.locator('button:not([data-memory-acknowledge]):not([data-memory-correct-rule]):not([data-memory-prepare-reconciliation]):not([data-memory-review-reconciliation])').count(),0,'no approval or execution controls');
    assert.equal(await card.locator('[data-memory-rule-id]').count(),1,'only the current owner rule is editable');
    const snapshot=await page.evaluate(async()=>await(await fetch('/api/bootstrap')).json());
    assert.ok(snapshot.dashboard.businessMemory.actions.every(a=>a.executionAllowed===false));
@@ -285,6 +296,97 @@ try{
   assert.doesNotMatch(await secondRestarted.card.textContent(),/Reviewed-owner|Stale-tab-owner|Foreign-owner/);
  }finally{await secondRestarted.ctx.close();}
  const unchanged=await memory.read(sessions[1],Date.now());assert.equal(unchanged.completed.length,0);assert.equal(unchanged.marketing.unknownAttribution,1);assert.equal(unchanged.ownerControls.rules[0].value.owner,'Second-reviewed-owner');
+ // Reconciliation is an audited review proposal, never a way to turn missing
+ // receipts into facts. Both owners must review the exact retained source version.
+ const secondPayments=paymentFixtures[1];
+ await memory.captureSyntheticSourceEvidence(sessions[1],{payment:issueSyntheticPaymentReceiptBatch(secondPayments.batch([secondPayments.paid,secondPayments.test,secondPayments.refund],Date.now()))},Date.now());
+ const reconciliationPrimary=await open(0,390),reconciliationStale=await open(0),reconciliationSecond=await open(1,390);
+ let reviewedPrimary,reviewedSecond,staleProposal;
+ const pendingSources=[];
+ try{
+  await Promise.all([reconciliationPrimary.card.waitFor({state:'visible'}),reconciliationStale.card.waitFor({state:'visible'}),reconciliationSecond.card.waitFor({state:'visible'})]);
+  const primaryFeed=(await snapshot(reconciliationPrimary.page)).dashboard.businessMemory;
+  const secondFeed=(await snapshot(reconciliationSecond.page)).dashboard.businessMemory;
+  assert.equal(primaryFeed.marketing.observedPaid,0);assert.equal(secondFeed.marketing.observedPaid,0);
+  const initialCompleted=primaryFeed.completed;
+  const source=primaryFeed.reconciliation.candidates.find(c=>c.domain==='payment');assert.ok(source);
+  const secondSource=secondFeed.reconciliation.candidates.find(c=>c.domain==='payment');assert.ok(secondSource);
+  const denied=await post(reconciliationPrimary.page,'propose-reconciliation',{sourceId:source.sourceId,version:source.version},{csrf:false});
+  assert.equal(denied.status,403);
+  const foreign=await post(reconciliationSecond.page,'propose-reconciliation',{sourceId:source.sourceId,version:source.version});assert.equal(foreign.status,409);
+  const prepared=await proposeThroughUi(reconciliationPrimary,source);
+  assert.equal(prepared.status,200);assert.equal(prepared.body.changed,true);assert.equal(prepared.body.externalWrites,false);
+  staleProposal=prepared.body.businessMemory.reconciliation.items.find(p=>p.sourceId===source.sourceId&&p.sourceVersion===source.version);assert.ok(staleProposal);
+  assert.equal(staleProposal.status,'proposed');assert.equal(staleProposal.canReview,true);
+  assert.equal(staleProposal.audit.actorUserId,sessions[0].userId);
+  await reconciliationPrimary.page.reload({waitUntil:'networkidle'});
+  const primaryDossier=reconciliationPrimary.card.locator('[data-memory-reconciliation-id="'+staleProposal.id+'"] [data-memory-reconciliation-evidence]');
+  await primaryDossier.locator('summary').click();
+  assert.ok(await primaryDossier.locator('[data-memory-reconciliation-evidence-id]').count()>0,'prepared proposal exposes retained evidence summaries');
+  assert.ok(await reconciliationPrimary.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'prepared reconciliation fits390px viewport');
+  const duplicate=await post(reconciliationPrimary.page,'propose-reconciliation',{sourceId:source.sourceId,version:source.version});
+  assert.equal(duplicate.status,200);assert.equal(duplicate.body.changed,false);
+  const foreignReview=await post(reconciliationSecond.page,'review-reconciliation',{proposalId:staleProposal.id,version:staleProposal.version});assert.equal(foreignReview.status,409);
+  await reconciliationStale.page.reload({waitUntil:'networkidle'});
+  const payments=paymentFixtures[0];
+  await memory.captureSyntheticSourceEvidence(sessions[0],{payment:issueSyntheticPaymentReceiptBatch(payments.batch([payments.paid,payments.test,payments.refund,{...payments.paid,amountPence:3437}],Date.now()))},Date.now());
+  const staleResult=await reviewThroughUi(reconciliationStale,staleProposal);
+  assert.equal(staleResult.status,409);assert.equal(staleResult.body.code,'MEMORY_RECONCILIATION_CONFLICT');
+  await reconciliationPrimary.page.reload({waitUntil:'networkidle'});
+  const freshSource=(await snapshot(reconciliationPrimary.page)).dashboard.businessMemory.reconciliation.candidates.find(c=>c.domain==='payment');
+  assert.notEqual(freshSource.version,source.version);
+  const freshPrepared=await proposeThroughUi(reconciliationPrimary,freshSource);
+  assert.equal(freshPrepared.status,200);assert.equal(freshPrepared.body.changed,true);
+  const freshProposal=freshPrepared.body.businessMemory.reconciliation.items.find(p=>p.sourceId===freshSource.sourceId&&p.sourceVersion===freshSource.version);assert.ok(freshProposal);
+  await reconciliationPrimary.page.reload({waitUntil:'networkidle'});
+  const reviewed=await reviewThroughUi(reconciliationPrimary,freshProposal);
+  assert.equal(reviewed.status,200);assert.equal(reviewed.body.changed,true);
+  reviewedPrimary=reviewed.body.businessMemory.reconciliation.items.find(p=>p.id===freshProposal.id);
+  assert.equal(reviewedPrimary.status,'reviewed');assert.equal(reviewedPrimary.canReview,false);
+  assert.equal(reviewedPrimary.reviewAudit.actorUserId,sessions[0].userId);
+  assert.ok(Number.isSafeInteger(reviewedPrimary.reviewedAt));
+  assert.equal(reviewed.body.businessMemory.reconciliation.items.find(p=>p.id===staleProposal.id).status,'superseded');
+  const duplicateReview=await post(reconciliationPrimary.page,'review-reconciliation',{proposalId:freshProposal.id,version:freshProposal.version});
+  assert.equal(duplicateReview.status,200);assert.equal(duplicateReview.body.changed,false);
+  assert.equal(reviewed.body.businessMemory.marketing.observedPaid,0);
+  assert.deepEqual(reviewed.body.businessMemory.completed,initialCompleted,'reconciliation review cannot create completed work');
+  assert.ok(reviewed.body.businessMemory.actions.every(action=>action.executionAllowed===false));
+  await reconciliationPrimary.page.reload({waitUntil:'networkidle'});
+  assert.ok(await reconciliationPrimary.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'reviewed reconciliation fits390px viewport');
+  assert.ok(reviewed.body.businessMemory.actions.some(action=>/payment|source|receipt/.test(action.code+' '+action.reason)),'underlying source blocker stays open after review');
+  const preparedSecond=await proposeThroughUi(reconciliationSecond,secondSource);
+  assert.equal(preparedSecond.status,200);assert.equal(preparedSecond.body.changed,true);
+  const secondProposal=preparedSecond.body.businessMemory.reconciliation.items.find(p=>p.sourceId===secondSource.sourceId&&p.sourceVersion===secondSource.version);assert.ok(secondProposal);
+  await reconciliationSecond.page.reload({waitUntil:'networkidle'});
+  const secondDossier=reconciliationSecond.card.locator('[data-memory-reconciliation-id="'+secondProposal.id+'"] [data-memory-reconciliation-evidence]');
+  await secondDossier.locator('summary').click();
+  assert.match(await secondDossier.textContent(),/refunded/,'owner can inspect the retained refund behind the review');
+  const secondReview=await reviewThroughUi(reconciliationSecond,secondProposal);
+  assert.equal(secondReview.status,200);assert.equal(secondReview.body.changed,true);
+  reviewedSecond=secondReview.body.businessMemory.reconciliation.items.find(p=>p.id===secondProposal.id);
+  assert.equal(reviewedSecond.status,'reviewed');assert.equal(reviewedSecond.reviewAudit.actorUserId,sessions[1].userId);
+  assert.equal(secondReview.body.businessMemory.marketing.observedPaid,0);assert.equal(secondReview.body.businessMemory.completed.length,0);
+  await reconciliationSecond.page.reload({waitUntil:'networkidle'});
+  assert.ok(await reconciliationSecond.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'secondworkspace reviewed reconciliation fits390px viewport');
+  pendingSources.push(freshSource.sourceId,secondSource.sourceId);
+ }finally{await Promise.all([reconciliationPrimary.ctx.close(),reconciliationStale.ctx.close(),reconciliationSecond.ctx.close()]);}
+ await stop();await start();
+ for(const index of [0,1]){
+  const recoveredView=await open(index);
+  try{
+   await recoveredView.card.waitFor({state:'visible'});
+   const recovered=(await snapshot(recoveredView.page)).dashboard.businessMemory;
+   const expected=index===0?reviewedPrimary:reviewedSecond;
+   const proposal=recovered.reconciliation.items.find(p=>p.id===expected.id);
+   assert.equal(proposal.status,'reviewed');assert.equal(proposal.reviewedAt,expected.reviewedAt);
+   assert.equal(proposal.reviewAudit.actorUserId,sessions[index].userId);
+   assert.equal(recovered.marketing.observedPaid,0,'reviewed reconciliation does not promote refunded or conflicted payments after restart');
+   assert.equal(recovered.completed.length,index===0?1:0);assert.ok(recovered.actions.every(action=>action.executionAllowed===false));
+   assert.ok(recovered.reconciliation.candidates.some(c=>c.sourceId===pendingSources[index]),'source remains unresolved after review and restart');
+   assert.equal(await recoveredView.card.locator('[data-memory-reconciliation-id="'+proposal.id+'"] [data-memory-review-reconciliation]').count(),0,'reviewed exact version is not prompted twice');
+   assert.equal(recovered.reconciliation.items.some(p=>p.id===(index===0?reviewedSecond:reviewedPrimary).id),false,'other tenant proposal is not visible');
+  }finally{await recoveredView.ctx.close();}
+ }
  // Demotion is checked using retained identity, not a forged cookie role.
  const staffState=await store.get(sessions[1].workspaceId);staffState.users[0].role='staff';await store.save(sessions[1].workspaceId,staffState);
  const staff=await open(1);
@@ -292,7 +394,8 @@ try{
  assert.deepEqual(provider,[]);assert.deepEqual(external,[]);assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the two bounded local memory endpoints were allowed.');
+ for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence without resolving payment blockers; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

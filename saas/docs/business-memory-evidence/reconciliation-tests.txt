@@ -1,0 +1,422 @@
+(node:5) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ foreign containers, rows and nested impacts cannot become local learning or realised value (5.073129ms)
+✔ same-tenant verified sources retain full scope and source values (1.690149ms)
+✔ conflicting duplicate outcome identities are excluded rather than choosing favourable first values (0.57471ms)
+✔ explicit malformed or foreign scope markers never disappear during aggregation (0.898789ms)
+✔ ambiguous experiment IDs are excluded before verification or terminal-status filtering (0.744721ms)
+(node:13) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ exact current booking carrier scan qualifies synthetic handover only (2.899136ms)
+✔ plain objects, copied tokens, source labels and production modes cannot grant receipt authority (0.926901ms)
+✔ whole input is bounded and rejects unknown fields, missing fields and hidden customer payload (0.62876ms)
+✔ workspace, provider and account source isolation rejects scope without retaining foreign provenance (0.717621ms)
+✔ old booking, order, tracking and booked time cannot clear current dispatch (2.231529ms)
+✔ any mismatched event blocks the complete snapshot rather than accepting an earlier good scan (10.975224ms)
+✔ paid or created label, FULFILLED state and an absent scan never prove posting (1.403935ms)
+✔ cancelled and refunded bookings override carrier events (0.559317ms)
+✔ negative and unsupported scan stages cannot preserve an earlier successful handover (3.395921ms)
+✔ future snapshots, future scans and scans before booking fail closed (0.688618ms)
+✔ stale source does not refresh when the same opaque receipt is read again (0.268688ms)
+✔ identical duplicate events are quiet and out-of-order delivery selects latest event time (0.712884ms)
+✔ changed duplicate event identity or reused proof reference is contradictory (1.029702ms)
+✔ same-time conflicting scans and later stage regression block completion (0.47349ms)
+✔ receipt captures immutable data and exposes no raw tracking or account payload in its token (1.375213ms)
+✔ expected binding is strict and valid Veeqo synthetic receipts remain explicitly unverified live (0.582401ms)
+(node:14) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ low stock produces one evidence-linked recommendation, not a purchase (3.312688ms)
+✔ explicit correction replaces the threshold; history does not compete (1.453989ms)
+✔ competing corrections or duplicate IDs hold off instead of picking a winner (0.481272ms)
+✔ stale counts and expired replacement rules do not trigger orders or revive prior rules (0.576622ms)
+✔ a missing or impossible revision chain does not silently promote a claim (0.398439ms)
+✔ false or cross-workspace stock and owner claims never influence recommendations (0.523334ms)
+✔ supplier due and completed are distinct; no contact capability (0.449224ms)
+✔ future evidence or incomplete inputs fail closed (0.448272ms)
+(node:21) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ retained paid and fulfilled observations create review work, never sales, attribution or dispatch completion (42.150199ms)
+✔ concurrent repeated capture, identical duplicate orders and restart retain one observation and acknowledgement (66.0633ms)
+✔ refund, cancellation and amount changes preserve history and produce one new prompt per changed observation (159.929054ms)
+✔ missing rows do not silently close prior work; reappearance is another retained observation (27.129525ms)
+✔ conflicting duplicates, nested foreign scope, missing collection and unscanned tails block the whole snapshot (71.744549ms)
+✔ source fields and customer data cannot assert authority or enter memory; changing irrelevant data does not reprompt (16.20779ms)
+✔ authorization is rechecked for retained-source capture and no second workspace data can be selected (10.655372ms)
+✔ a changed capture needs a later local observation time and failures are atomic (8.883602ms)
+✔ optimistic retry rereads the source snapshot and rechecks a revoked owner before committing (13.294283ms)
+✔ retained valid read metadata ages without refreshing on reread; stale state prompts once again (25.296476ms)
+(node:27) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ owner correction appends audited history and invalidates the previous review without completing work (86.292819ms)
+✔ unchanged values and replayed corrections do not duplicate history (50.693215ms)
+✔ identical rule IDs in different workspaces cannot reuse an evidence version or alter the other journal (30.615303ms)
+✔ strict correction inputs cannot supply tenant, actor, arbitrary source, certainty or external approval (11.640517ms)
+✔ fresh owner, active-account, password-change and session-version checks protect both operations (63.62426ms)
+✔ expired, uncertain and competing owner rules are withheld and cannot be corrected through a stale form (104.537064ms)
+✔ concurrent corrections of one version produce one successor, never competing current rules (29.364419ms)
+✔ optimistic-conflict retry rereads revocation before committing either correction or acknowledgement (43.341891ms)
+✔ acknowledgement audit is derived from the session and duplicate requests remain one review (18.699634ms)
+✔ new store instance retains audited correction and acknowledgement without reopening unchanged reviews (23.280625ms)
+✔ future observation time cannot be invented by a same-timestamp correction (8.225289ms)
+✔ corrupt persisted owner audit fails closed instead of displaying a fabricated review (12.891317ms)
+(node:42) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"event":"request_error","requestId":"00bf741d-7d99-4cc6-b4d8-849e3268fd7e","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+✔ local owner correction appends history, audits actor and keeps work proposed (127.97995ms)
+✔ duplicate reviews are quiet, changed evidence cannot be acknowledged by an old browser (99.289632ms)
+{"event":"request_error","requestId":"30cc4b5f-73b3-448e-98a4-8a4f00947850","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+{"event":"request_error","requestId":"8cd39c5c-b74b-4023-8a29-58936372ca2f","method":"POST","path":"/api/business-memory/correct-rule","status":409,"code":"MEMORY_CORRECTION_CONFLICT"}
+✔ concurrent corrections are exact-version bound and foreign tenant cannot use the first owner review (52.207811ms)
+{"event":"request_error","requestId":"e4d1b0fa-5f29-425c-b45b-cd45b3af8755","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"14cfdeab-0fbc-4cda-9064-01625bce16da","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"1e1a11aa-a2ee-4a0e-9ca6-38787c45ae7b","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"9d38bbba-d5f7-4062-bd53-dfbf11b7f53b","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"b9ee4791-c5c1-454f-8ece-90c37831f361","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"34d2a10e-44f4-4c2b-9e36-02187633c168","method":"POST","path":"/api/business-memory/correct-rule","status":401,"code":"AUTH_REQUIRED"}
+{"event":"request_error","requestId":"1dcf8fe7-651e-4608-9e2c-ab518ce654f3","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"3b14d72b-dfd8-4949-b577-2eec9c9ed11c","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"d3b5534d-7ded-4b2d-a245-53fdea7ef751","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"e081c143-eda1-4d94-be3a-7a583aff7725","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+✔ owner controls reject missing CSRF, foreign/missing origin, bearer and workspace/body overrides without writes (49.309458ms)
+{"event":"request_error","requestId":"1ff121d1-4e35-437a-9d33-579c20bf0fe8","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"612869cb-af72-4cfb-b575-67b32c00c3ac","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"9c2db09b-1af7-4d6d-b730-05fae7c3cb1f","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"75a73973-07c1-409c-b65c-76385afcf226","method":"POST","path":"/api/business-memory/correct-rule","status":400,"code":"MEMORY_RECORD_INVALID"}
+{"event":"request_error","requestId":"7cbf4d02-5ad5-4f7f-a914-0dd4248fb09a","method":"POST","path":"/api/business-memory/correct-rule","status":413,"code":"REQUEST_TOO_LARGE"}
+{"event":"request_error","requestId":"cbce8245-f304-4a29-90a6-821e039a39b7","method":"POST","path":"/api/business-memory/correct-rule","status":415,"code":"CONTENT_TYPE_INVALID"}
+✔ malformed bounded input and wrong methods cannot mutate memory (50.376716ms)
+✔ disabled fixture mode denies memory routes before accessing workspace storage (17.092918ms)
+{"event":"request_error","requestId":"e9f8f89d-ff41-44e2-ae92-779ad8acba4a","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"OWNER_APPROVAL_REQUIRED"}
+{"event":"request_error","requestId":"5a2fd34f-177f-454e-a9fa-314492dfe3e5","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"OWNER_APPROVAL_REQUIRED"}
+{"event":"request_error","requestId":"b92ca450-b82f-4e5c-96a2-9d4a2992d3fc","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+{"event":"request_error","requestId":"78718b84-9a47-4e69-8c3f-8014662c842b","method":"POST","path":"/api/business-memory/correct-rule","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+✔ revoked role and session, password change and authority loss between authentication and save deny writes (46.766543ms)
+(node:43) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ owner controls need both local projection and explicit authorized handlers (124.502229ms)
+✔ acknowledgement sends only the displayed exact action version and never marks completion (44.970499ms)
+✔ pending owner request disables all controls and ignores duplicate submissions (19.400229ms)
+✔ stale workspace and detached earlier renders cannot submit (16.940773ms)
+✔ rule correction preserves exact unedited millisecond date and displayed version (17.419871ms)
+✔ correction binds changed UTC date, code and bounded owner while excluding arbitrary fields (15.991791ms)
+✔ missing required due date and invalid owner cannot submit correction (28.632387ms)
+✔ stale correction and false acknowledgement show uncertainty rather than success (20.553163ms)
+✔ history audit and evidence render as text and keep review separate from approval (13.626804ms)
+(node:44) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ only explicit opaque synthetic qualification accepts a capture, and attribution remains unknown (5.38159ms)
+✔ retained PAID and test:false claims are not receipt authority (0.800744ms)
+✔ issuer snapshots input and its public capability contains no receipt or customer payload (0.792992ms)
+✔ workspace, provider and account are exact bindings and nested markers cannot be discarded (0.530083ms)
+✔ whole collection bounds prevent accepting a valid prefix or hidden conflicting tail (0.347975ms)
+✔ duplicate receipts and reordered snapshots count a capture once with stable fingerprints (14.166482ms)
+✔ changed receipt ids, transaction conflicts and multiple captures never select an arbitrary winner (0.77097ms)
+✔ pending, failed and zero captures are uncertain rather than genuine paid sales (0.91332ms)
+✔ successful full and partial refunds bind to the capture and stop qualification without claiming net revenue (0.918417ms)
+✔ pending refund is unresolved and failed refund is not reported as money returned (0.877838ms)
+✔ refund amount, currency, test-mode, capture and temporal mismatches fail the whole source closed (2.517071ms)
+✔ receipt timestamps and strict typed amounts cannot be guessed or normalized from ambiguous fields (0.692534ms)
+✔ receipt freshness is source-bound and rereading cannot extend expiry (0.384188ms)
+✔ empty complete snapshots and changed same-time fingerprints let integration invalidate absent or contradictory evidence (0.998155ms)
+(node:76) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ opaque receipt captures count one synthetic paid order per workspace and duplicate delivery is quiet (89.305919ms)
+✔ only explicit successful non-test captures count; retained status and source assertions do not establish payment (142.383551ms)
+✔ matching refund, missing capture or contradictory duplicate invalidates an earlier counted payment without erasing it (85.798759ms)
+✔ payment source account/provider mismatches fail closed rather than accepting an authoritative prefix (75.238088ms)
+✔ a newer capture-only snapshot cannot erase a known successful refund and resurrect the sale (36.828969ms)
+✔ refund history remains protective through an intervening empty receipt snapshot (39.840681ms)
+✔ a transaction bound to one order cannot be reassigned to another order by a later complete snapshot (54.187123ms)
+✔ changing a known transaction amount, currency, occurrence time or test flag needs explicit reconciliation (105.914781ms)
+✔ two different snapshots at the same source time withdraw previous payment and carrier qualification (39.730152ms)
+✔ same-time refund conflict remains blocked after a strictly newer capture-only snapshot (22.727587ms)
+✔ same-time cancellation conflict remains blocked after a strictly newer active carrier snapshot (19.124701ms)
+✔ carrier scan event, source read and local capture times remain distinct in retained and displayed history (12.591132ms)
+✔ a same-ID booking correction later than the actual scan reopens dispatch despite a newer local capture time (18.744991ms)
+✔ paid label and pre-advice remain open; same booking ID in another tenant cannot supply proof of posting (54.322694ms)
+✔ replacement label reopens dispatch; old-label and mismatched account scans cannot clear the current job (23.178444ms)
+✔ out-of-order distinct scans resolve by event time while contradictory duplicate event IDs never complete dispatch (14.767065ms)
+✔ an active-only snapshot cannot silently reinstate the same previously cancelled booking (15.306948ms)
+✔ stale source evidence cannot remain counted or close dispatch after current evidence is required (18.862664ms)
+✔ receipt capture preserves owner corrections and reviewed actions through a new store instance (15.401418ms)
+✔ source capture rechecks current owner authority after a persistence conflict (11.300677ms)
+✔ a replacement booking committed during capture is reread before an old scan may close dispatch (21.991068ms)
+(node:77) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ local reconciliation proposal and review append actor audit without qualifying payment, posting or approvals (151.885379ms)
+✔ concurrent proposal and review requests produce one audit record each (82.227585ms)
+{"event":"request_error","requestId":"ade0d46a-313e-409c-8640-b5579a51b201","method":"POST","path":"/api/business-memory/propose-reconciliation","status":409,"code":"MEMORY_RECONCILIATION_CONFLICT"}
+{"event":"request_error","requestId":"7a13ed23-1581-47e8-8003-23e66c3ea284","method":"POST","path":"/api/business-memory/review-reconciliation","status":409,"code":"MEMORY_RECONCILIATION_CONFLICT"}
+✔ foreign workspace cannot reuse source or proposal versions despite identical source identifiers (76.85993ms)
+{"event":"request_error","requestId":"0a0b5fe4-cd49-47e0-976f-85f2549d11ed","method":"POST","path":"/api/business-memory/propose-reconciliation","status":409,"code":"MEMORY_RECONCILIATION_CONFLICT"}
+{"event":"request_error","requestId":"4ee6b2e4-e489-452b-b74c-c56b3c11d876","method":"POST","path":"/api/business-memory/review-reconciliation","status":409,"code":"MEMORY_RECONCILIATION_CONFLICT"}
+✔ changed source evidence invalidates both the earlier proposal form and review form (52.589351ms)
+{"event":"request_error","requestId":"26934cde-c2e8-4483-b08d-ce08611040fc","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"65476f1b-6045-417d-955b-5f47e61d395a","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"e0f0fe36-4e31-4ee1-bffe-b2a2eca4436a","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"70aa809c-cb59-4aab-84d0-49d2f808f402","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"28e56e89-6db0-4fe1-af69-4c26044a615e","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"4a8c7036-f947-429a-bba5-0f490a6e2f55","method":"POST","path":"/api/business-memory/propose-reconciliation","status":401,"code":"AUTH_REQUIRED"}
+{"event":"request_error","requestId":"865c7737-7afd-406e-92d1-380a9741e2aa","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"62291441-125c-4c9f-95a1-333e90235041","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"787505e1-cb41-4d8c-bbb5-3ee28f06f58b","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"cefd244f-64ad-416c-bebe-2012bd6587f6","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"d6a8382b-eebc-4ece-9628-40d90cacc5e4","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"49d81167-e0e8-49b7-a874-4057d6f5ada7","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"99dab860-54ae-4aab-819e-571212132869","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"7cc8578c-b50a-4bbe-862f-b2229275da39","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"MEMORY_RECORD_INVALID"}
+{"event":"request_error","requestId":"f6e15028-1ad2-418a-b692-88f85ab5cd9a","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"a0891006-3f15-4755-9a1e-1cff163267ce","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"354a7e13-9989-4c25-a5ec-df65d94b4329","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"76c99218-d1bc-4321-ac8c-cdcc127fe1f6","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"2ec8c910-e876-4257-94b7-44e590bfd80e","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"ORIGIN_DENIED"}
+{"event":"request_error","requestId":"0addf09c-f9d0-4779-9e42-c5964abd4125","method":"POST","path":"/api/business-memory/review-reconciliation","status":401,"code":"AUTH_REQUIRED"}
+{"event":"request_error","requestId":"a81d49d7-c7f0-4572-b54e-e046a5507fa5","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"c3aaabd0-3c86-4b81-980b-f45969b4d3d8","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"c427c479-7b36-46d1-b8a3-ad09cc1295e1","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"b78784ff-7dcc-4464-aa18-903739d3587b","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"d587eb59-6bb1-4f15-b207-3a9fe25e62fb","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"aeaa4fa7-7e2f-4a74-94d3-201e18975ea4","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"0840a5db-7217-4930-a85e-bb5632d4bef0","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_REQUEST_INVALID"}
+{"event":"request_error","requestId":"f25c3072-2da2-4041-9e5e-c32da76df8d2","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"MEMORY_RECORD_INVALID"}
+✔ both reconciliation routes enforce CSRF, exact local origin, cookies and strict request fields (83.991993ms)
+{"event":"request_error","requestId":"7811f72a-b0dc-4b9a-b417-04b83190e82f","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"ddbc1b34-7f7e-44d9-a42e-0002cb870fe0","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"62912f33-e2c7-4b00-9a22-c24bc75f07a7","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"21a93cce-1404-4e90-9537-b46ccd5cfc70","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"55bf2193-f105-43d6-ab09-b0e05fe5bf1d","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"dd0b1dcb-4171-4d29-91db-1357fd1f5e98","method":"POST","path":"/api/business-memory/propose-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"2cbf4bcc-d83e-470e-9a59-d3f94e2b5a78","method":"POST","path":"/api/business-memory/propose-reconciliation","status":413,"code":"REQUEST_TOO_LARGE"}
+{"event":"request_error","requestId":"216c10cd-a4ca-445b-b125-7d215da7e873","method":"POST","path":"/api/business-memory/propose-reconciliation","status":415,"code":"CONTENT_TYPE_INVALID"}
+{"event":"request_error","requestId":"a8b91cd4-32d8-4f11-a52a-438e2fbbe2dd","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"e85c31f2-db35-4a0e-8862-96c65a71d897","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"a4f7d8ad-419c-4ae5-ab5d-2c9bbf872395","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"b8bc5a5d-5993-49f4-b2f7-189f2787bec5","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"bfa39ea5-a984-4740-ba0e-0f4e513d7f07","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"0b31bef5-1524-4ea2-8d47-fbd0e51e4819","method":"POST","path":"/api/business-memory/review-reconciliation","status":400,"code":"JSON_INVALID"}
+{"event":"request_error","requestId":"fc291911-ace4-4bfd-a9bd-6c741dc5f55a","method":"POST","path":"/api/business-memory/review-reconciliation","status":413,"code":"REQUEST_TOO_LARGE"}
+{"event":"request_error","requestId":"d8fd276d-4073-4201-b814-316300895bec","method":"POST","path":"/api/business-memory/review-reconciliation","status":415,"code":"CONTENT_TYPE_INVALID"}
+✔ new reconciliation routes reject malformed and oversized JSON, unsupported content and methods (49.944472ms)
+✔ disabled reconciliation routes reject before workspace access (14.682184ms)
+{"event":"request_error","requestId":"576a358c-0762-4f9e-998f-dc13a9e52b50","method":"POST","path":"/api/business-memory/propose-reconciliation","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+{"event":"request_error","requestId":"e5e79dd8-9162-4dfa-a745-d9b1b05fcb4e","method":"POST","path":"/api/business-memory/review-reconciliation","status":403,"code":"MEMORY_OWNER_REQUIRED"}
+✔ both reconciliation operations recheck owner authority between authentication and journal save (115.333825ms)
+(node:92) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ reconciliation exposes evidence requirements and explicit unverified production limits (151.965621ms)
+✔ prepare binds only the displayed source ID and exact evidence version (41.406941ms)
+✔ proposal review binds exact proposal version and grants no approval or completion (14.858666ms)
+✔ historical, reviewed and non-reviewable proposals never expose a review button (33.61981ms)
+✔ reconciliation controls require the local owner gate and both explicit handlers (62.665107ms)
+✔ pending prepare disables all review controls and suppresses duplicate submissions (16.677854ms)
+✔ stale context and detached proposal views cannot submit to a new workspace (28.636913ms)
+✔ stale-source conflict and idempotent replay do not claim a successful new review (36.943673ms)
+✔ source and review audit content stays inert text and displayed rows are bounded (41.934701ms)
+✔ review dossier shows bounded typed evidence summaries without exposing extra payload (9.791484ms)
+✔ malformed evidence summaries fail closed and evidence text cannot create markup (10.549165ms)
+(node:104) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ one deterministic proposal and review preserve all source records and never approve, count or complete work (135.230783ms)
+✔ identical order and booking identifiers in separate tenants cannot reuse proposals or review bindings (55.947205ms)
+✔ proposal inputs cannot inject authority, replacement facts, source payloads or external approvals (32.320348ms)
+✔ review inputs cannot clear a conflict, mark a refund reversed or claim approval (34.842957ms)
+✔ a changed source snapshot supersedes its proposal and refuses both stale proposal and review forms (61.987785ms)
+✔ source ageing changes exact review basis without fabricating a new provider observation (96.990934ms)
+✔ missing or conflicting newer source evidence cannot leave an older proposal reviewable (154.34169ms)
+✔ correcting the current booking invalidates a carrier reconciliation proposal based on the old booking (43.687562ms)
+✔ an unrelated owner rule correction does not manufacture a new payment-source review prompt (87.699313ms)
+✔ reviewed payment and carrier proposals do not clear sticky source conflicts or negative history (129.222438ms)
+✔ restart preserves proposal, reviewer audit and unchanged proposal deduplication (28.782607ms)
+✔ simultaneous duplicate proposal and review requests each append exactly one journal record (26.29939ms)
+✔ fresh revoked owner and session version checks protect both reconciliation operations (89.193448ms)
+✔ optimistic conflict retries recheck owner authority before either proposal or review can commit (53.14533ms)
+✔ a source replacement during an optimistic write cannot commit a proposal or review for the previous evidence (66.557589ms)
+✔ generic append cannot replay or forge reconciliation records, including inherited audit properties (28.519076ms)
+✔ persisted missing or edited source, proposal and review bindings fail closed (40.861482ms)
+(node:132) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ tiny virtual storefront allocation does not state physical capacity or trigger reorder (5.72987ms)
+✔ a genuinely low fresh base-unit count gives one review prompt for the correct location (0.469144ms)
+✔ pack units, fuzzy coverage, reserved stock and foreign claims cannot be silently converted (0.946228ms)
+✔ fresh import time does not revive a stale physical observation (0.420101ms)
+✔ supplier offer and owner hold don’t create a due task; later exact owner commitment does (0.792171ms)
+✔ malformed authoritative replacement does not revive an older physical count (0.248367ms)
+(node:139) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ existing Supabase serialization preserves the exact journal through a new store instance in two workspaces (81.732463ms)
+✔ stale workspace writes cannot overwrite a newer correction journal (18.363907ms)
+✔ whole-workspace size rejection retains prior memory; local-only memory writer stays closed on Supabase (19.087597ms)
+(node:148) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ single existing workspace store retains corrections, paid deduplication, stock uncertainty and dispatch evidence (143.870331ms)
+✔ restart and simultaneous delivery preserve one event and one prompt per evidence version and stage (63.682534ms)
+✔ correction history is retained; expired, uncertain and competing heads do not resurrect old rule (58.744847ms)
+✔ foreign workspace, revoked owners, staff, hidden fields and changed replay identities are rejected (35.90791ms)
+✔ production, connected database and workers cannot enable the local engine (7.621881ms)
+✔ a later verified action link changes attribution without counting the sale twice (12.633088ms)
+✔ persisted corrupt foreign records fail closed rather than leaking (3.943918ms)
+✔ uncertain correction blocks the old rule, malformed history fails closed and missing labels never become completed (35.016063ms)
+✔ ambiguous label cannot recommend replacement postage; paid label or owner assertion is not carrier handover (10.802877ms)
+✔ priority is deterministic and acknowledged review does not grant approval or complete a job (75.731801ms)
+✔ malformed typed values are rejected before storage or rendering (17.765922ms)
+✔ duplicate observations cannot bypass an uncertain correction of the same paid order (13.806017ms)
+✔ uncertain attribution correction keeps another observation of the same order non-causal and unknown (10.354234ms)
+(node:153) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:153) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ keeps promises, responsibility and paid label open across a restart (10.671125ms)
+✔ ignores buying a label, unverified sources, wrong order, future and superseded scans (2.051382ms)
+✔ deduplicates due prompts across restarts and escalates once when overdue (5.457092ms)
+✔ routine lookahead is silent before the due window (4.201982ms)
+✔ Command Centre shows the recorded next action and clears it after a matching scan (34.018428ms)
+✔ a delayed acknowledgment for a replaced label cannot suppress the new prompt (2.445085ms)
+(node:164) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy measurements remain visible and unqualified without committed publication proof (3.21347ms)
+✔ estimated approval financial impact and recommendations never become realised ROI (0.370428ms)
+✔ impact evidence is tenant-local and duplicate evidence IDs are not double counted (0.348555ms)
+✔ qualification does not trim or relabel malformed or foreign root scope (0.581189ms)
+✔ legacy missing and explicit zero stay distinguishable without becoming qualified sums (0.68315ms)
+(node:174) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ unequal-value cost coverage cannot become a period profit or margin (6.546949ms)
+✔ unknown values, known zero and signed values retain separate meaning (2.028208ms)
+✔ a complete order count is not complete monetary coverage (1.112916ms)
+✔ value-weighted coverage is undefined for mixed signs, nonpositive denominators and unknown net amounts (3.49788ms)
+✔ currencies are grouped explicitly and missing currency is not inferred from workspace (1.982009ms)
+✔ legacy cost numbers never qualify cost currency, tax or historical assignment (4.362779ms)
+✔ three-letter currency syntax labels recorded codes without verifying recognition or financial support (0.882815ms)
+✔ signed, fractional and zero quantities remain recorded evidence without implying sales or return costs (0.930155ms)
+✔ exact decimal addition and subtraction preserve large strings and small supported values (1.577382ms)
+✔ unsupported precision and coerced values stay unknown rather than becoming zero (5.902296ms)
+✔ refunded status does not fabricate refunds or current tax (0.73033ms)
+✔ financial-status and cancellation cohorts do not claim collected cash (3.168053ms)
+✔ half-open UTC period has no future grace, includes its start and excludes its end (1.122079ms)
+✔ normalized identical duplicate orders collapse once without reading customer payloads (0.726925ms)
+✔ conflicting duplicates are excluded before date, cancellation and status filtering (2.471984ms)
+✔ equal source IDs across providers remain separate and different orders are not deduped by SKU or customer (0.666806ms)
+✔ identity requires a recorded source ID and never silently defaults the provider (0.424377ms)
+✔ all tenant marker aliases and malformed nested markers fail closed (12.347934ms)
+✔ a rejected foreign duplicate cannot leave a favourable same-identity copy (0.638854ms)
+✔ tenant scoped explicit numeric overrides replace only their corresponding numeric requirements (2.729726ms)
+✔ landed derivation requires exact supported precision and every required numeric field (1.665912ms)
+✔ SKU buckets remain provider scoped and never join duplicate catalogue variants or infer identity (2.630819ms)
+✔ provider health, products-only success and invented coverage never establish order-period completeness (1.777818ms)
+✔ channel advertising and qualified outcomes cannot change imported-order projection (0.716509ms)
+✔ order scan caps cannot be widened and an unseen duplicate prevents completeness claims (136.546374ms)
+✔ nested-line caps and unseen tenant markers prevent completeness and numeric cost claims (114.635444ms)
+✔ reference, group, SKU and cost caps are fixed and each suppresses completeness (26.887441ms)
+✔ missing collection differs from an observed empty retained collection, neither is business zero (0.26375ms)
+✔ malformed or duplicate lines do not produce a complete SKU or cost cohort (0.861314ms)
+✔ explicit scope, UTC period and provider selection are mandatory (1.356648ms)
+✔ projection is deterministic, JSON-safe and does not mutate or return raw private payloads (0.685164ms)
+(node:184) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ new Shopify capture leaves refunds/original tax unknown while older normalized fields remain unqualified (32.742613ms)
+✔ every provider requires recorded refund status; positive fields, asserted provenance and foreign rows add no authority (23.045627ms)
+(node:191) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy reviewed samples never confer comparable learning priors (4.577636ms)
+✔ one verified result remains descriptive and cannot set guidance (0.580619ms)
+✔ duplicate evidence IDs are not double counted and tenant identity stays local (0.633547ms)
+(node:200) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ genuine paid sale is retained, QA is excluded, attribution stays unknown (11.205645ms)
+✔ only exact scoped payment/action receipt can establish a noncausal link (1.173186ms)
+✔ repeat observations are deduplicated; conflicting payment identity is excluded (0.412241ms)
+✔ an exact committed result is not offered as new evidence on the next read (0.432861ms)
+✔ zero-price, unverified and non-captured observations do not become sales (0.318621ms)
+✔ learning exposes only counts, never raw receipts, causality or a new permission (1.593678ms)
+(node:206) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ quiet denies every business route/method before authentication, body reads, providers or persistence (521.58606ms)
+✔ quiet admits only health, valid session inspection and exact static GET/HEAD with existing health/cache/auth semantics (40.94919ms)
+(node:206) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+✔ quiet cannot be reopened by env/options/tenant mutation or request headers and query overrides (3.216951ms)
+✔ quiet production creates no workers or integrity timers even with due jobs, unhealthy state and forced worker options (2.348756ms)
+✔ quiet file-store startup and health/session inspection do not create or change persisted files (6.032938ms)
+✔ quiet actual Supabase health/session use only narrow GET reads and never seed or repair state (5.958509ms)
+✔ unknown startup configuration fails before reading options or constructing stores/providers (0.232745ms)
+▶ quiet preserves failures from production readiness checks
+  ✔ persistence (2.734117ms)
+  ✔ primary persistence (2.050184ms)
+  ✔ state size (2.907032ms)
+  ✔ authentication (2.333053ms)
+  ✔ encryption (1.908875ms)
+  ✔ production storage (2.06122ms)
+✔ quiet preserves failures from production readiness checks (14.783538ms)
+▶ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads
+  ✔ quiet (5.646296ms)
+  ✔ normal (3.35153ms)
+  ✔ legacy-compatible default (2.619457ms)
+✔ existing production verifier rejects quiet liveness but accepts normal and legacy health payloads (12.051124ms)
+▶ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission
+  ✔ absent (30.214565ms)
+  ✔ normal (9.666847ms)
+✔ default and explicit normal retain bootstrap/brief saves and production worker/integrity admission (40.267343ms)
+(node:216) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once
+  ✔ bootstrap and default/detail graph add no outcome calls and preserve fixed bounds (21.772872ms)
+{"event":"request_error","requestId":"c9507468-1bc0-46e0-9b6a-12d208085628","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"4b06007d-d0a2-474c-a3f1-d7d11a4200fb","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"8f0288ee-a05c-4c3b-8a24-39edc5b5887a","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"a4706021-5480-4a3f-b3f8-1ab508391f95","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"30ae6adf-9504-4bfa-8eda-68dc1c651b4e","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"20cdedc5-a8c9-4aed-9dea-a89716da3d6e","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"cf234015-ca00-4c7c-b3e4-7ceab2e69069","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+{"event":"request_error","requestId":"de196f9f-cc2e-4dbe-8905-fa88ca3cf39f","method":"GET","path":"/api/business-graph","status":400,"code":"OUTCOME_REQUEST_INVALID"}
+  ✔ invalid opt-in and tenant/limit/proof overrides are rejected before outcome access (42.120955ms)
+  ✔ all authenticated roles get one state and one private head read without evidence hydration (16.612485ms)
+{"event":"request_error","requestId":"e57d22ee-faf6-4918-8049-ee4cb2d1d053","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+{"event":"request_error","requestId":"bd4661ff-70cd-40a6-af86-ffc73f625005","method":"GET","path":"/api/business-outcomes/experiments/example","status":403,"code":"ROLE_DENIED"}
+  ✔ existing selected-review and evidence role matrix is unchanged (22.435292ms)
+  ✔ incomplete and unavailable storage stay distinct from a complete empty read (12.102221ms)
+{"event":"request_error","requestId":"d296e013-250b-4d57-a465-4fc684a2cf3b","method":"GET","path":"/api/business-outcomes","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"c1a89052-9a58-4124-86f1-1c3f53b2b8fa","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+{"event":"request_error","requestId":"e9e3e47b-cf52-4be4-9609-96538e737ce9","method":"GET","path":"/api/business-graph","status":429,"code":"OUTCOME_RATE_LIMITED"}
+  ✔ graph and outcome endpoints consume the same ten-read allowance (28.672112ms)
+✔ explicit current graph reads share outcome allowance, keep roles and read each authenticated snapshot once (349.091248ms)
+{"event":"request_error","requestId":"ea260fa1-3041-4fd6-8dbc-ba8caf887dc3","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"c39b5dc0-3e82-4598-ab0f-5c5eaa65133a","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+{"event":"request_error","requestId":"b599da5f-5b15-41ee-927c-cfe84f8f1dff","method":"GET","path":"/api/operator/provider-usage","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+▶ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable
+  ✔ unauthenticated access and tenant-owner query spoofing are rejected before usage lookup (10.128899ms)
+  ✔ platform owner gets explicit FileStore unavailability, with no invented zero totals (3.313514ms)
+{"event":"request_error","requestId":"1829cc69-cc42-4a26-93e6-940ea2b2c82c","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"45dedeb5-a5ec-4825-bba6-bc39d40ca89b","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"5da08446-2bfc-4294-b7fe-a810875db921","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"1fc46aad-bfc1-4f7e-84ca-dfdcb6df3e2d","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"674bb314-6c8a-4cd6-ad89-d0f5bc70cbc4","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+{"event":"request_error","requestId":"f4bb07db-cdd0-45a0-a327-f5376c4c5323","method":"GET","path":"/api/operator/provider-usage","status":400,"code":"AI_USAGE_INPUT_INVALID"}
+  ✔ invalid admission months return a safe 400 without changing accounting (10.032137ms)
+✔ operator provider usage requires platform-owner auth and stays read-only when durable accounting is unavailable (30.869694ms)
+✔ provider usage keeps unsafe NUMERIC summaries unavailable while preserving exact settlement costs (10.2445ms)
+{"event":"request_error","requestId":"a8081eed-bf43-4d85-8276-5c7d09c22c40","method":"PUT","path":"/api/economics","status":403,"code":"CSRF_INVALID"}
+{"event":"request_error","requestId":"a0bb53e1-5dad-437f-8fee-3a463672f9b0","method":"GET","path":"/api/bootstrap","status":403,"code":"PASSWORD_CHANGE_REQUIRED"}
+{"event":"request_error","requestId":"fcce3fcd-cc35-4fa2-bd73-5f143b1960f2","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_CLIENT_SECRET_REQUIRED"}
+{"event":"request_error","requestId":"089e4883-cd15-405b-a5eb-1b4da92029ad","method":"POST","path":"/api/connections","status":400,"code":"SHOPIFY_AUTH_METHOD_AMBIGUOUS"}
+{"event":"request_error","requestId":"6c03533d-057b-4324-99f7-8a054a68ff70","method":"POST","path":"/api/connections","status":400,"code":"VALIDATION_FAILED"}
+{"event":"request_error","requestId":"be538f13-6105-4805-ae8f-a1c430a8e34c","method":"GET","path":"/api/operator/agent-ops","status":403,"code":"PLATFORM_ADMIN_REQUIRED"}
+✔ production auth, CSRF, approval, logout and tenant isolation work end to end (683.289268ms)
+{"event":"request_error","requestId":"685eb0ae-aaef-499f-91f4-d9f35cd64af2","method":"GET","path":"/api/integrations/ebay/oauth/callback","status":400,"code":"OAUTH_STATE_INVALID"}
+✔ eBay read-only OAuth uses a one-time callback while preserving the existing Manager (90.047691ms)
+{"event":"request_error","requestId":"d811996a-c9e2-4ff4-b3ed-b3f3d5ff2ab8","method":"POST","path":"/api/auth/activate-owner","status":400,"code":"REQUEST_ERROR"}
+{"event":"request_error","requestId":"aa141f33-aa69-4522-b57e-0ed94aba0e4d","method":"POST","path":"/api/auth/activate-owner","status":409,"code":"ACTIVATION_USED"}
+✔ one-time owner activation sets a private password without exposing the bootstrap secret (420.050172ms)
+(node:222) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ startup mode accepts only absent or exact normal/quiet values (2.639927ms)
+✔ quiet policy snapshots mode and exact static paths without a method or environment override (0.557776ms)
+✔ normal and default startup leave HTTP admission unchanged (0.260415ms)
+✔ maintenance owner login is exact, opt-in, quiet-only and immutable (0.593298ms)
+ℹ tests 253
+ℹ suites 0
+ℹ pass 253
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2950.520435

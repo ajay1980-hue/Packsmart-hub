@@ -69,14 +69,17 @@
       if(busy)return;
       if(!current()){status.textContent='This memory view has changed. Refresh before reviewing or correcting a rule.';return;}
       busy=true;
-      const inputs=Array.from(target.querySelectorAll('[data-memory-acknowledge], [data-memory-rule-id] input, [data-memory-rule-id] select, [data-memory-correct-rule]'));
+      const inputs=Array.from(target.querySelectorAll('[data-memory-acknowledge], [data-memory-rule-id] input, [data-memory-rule-id] select, [data-memory-correct-rule], [data-memory-prepare-reconciliation], [data-memory-review-reconciliation]'));
       inputs.forEach(input=>{input.disabled=true;});
       status.textContent='Saving the local owner record…';
       try {
         const result=await handlers[action](payload);
-        if(current()) status.textContent=result?.changed===false?'No new record was saved. Refresh and check the current evidence.':action==='acknowledge'?'Marked as reviewed. The action remains open and needs separate approval.':'Correction saved. The previous rule remains in history.';
+        const saved={acknowledge:'Marked as reviewed. The action remains open and needs separate approval.',correctRule:'Correction saved. The previous rule remains in history.',
+          proposeReconciliation:'Evidence review prepared. The source remains blocked until stronger evidence is verified.',reviewReconciliation:'Proposal marked as reviewed. The source remains blocked; no approval or completion was granted.'};
+        if(current()) status.textContent=result?.changed===false?'No new record was saved. Refresh and check the current evidence.':saved[action];
       } catch(error) {
-        if(current()) status.textContent=error?.code==='MEMORY_CORRECTION_CONFLICT'?'The rule changed. Refresh and review its latest version before correcting it.':'Could not save this owner record. Refresh and check its status before trying again.';
+        if(current()) status.textContent=error?.code==='MEMORY_CORRECTION_CONFLICT'?'The rule changed. Refresh and review its latest version before correcting it.':
+          error?.code==='MEMORY_RECONCILIATION_CONFLICT'?'The source or proposal changed. Refresh and review the latest evidence before continuing.':'Could not save this owner record. Refresh and check its status before trying again.';
       } finally {
         busy=false;
         if(current())inputs.forEach(input=>{input.disabled=false;});
@@ -100,6 +103,62 @@
     if(feed.actions.length>20)add(target,'p',`Showing 20 of ${feed.actions.length} recorded actions.`);
     if(!feed.actions.length)add(target,'p','No next actions in the available records.');
     if(feed.completed.length){add(target,'h4','Completed on verified evidence');for(const c of feed.completed)add(target,'p',c.subject+' · '+c.reason);}
+    const reconciliation=feed.reconciliation;
+    if(reconciliation?.schema==='business-memory-reconciliation/v1'&&Array.isArray(reconciliation.candidates)&&Array.isArray(reconciliation.items)){
+      const section=add(target,'section','');section.dataset.memoryReconciliation='';section.style.overflowWrap='anywhere';add(section,'h4','Evidence reconciliation');
+      add(section,'p','Prepare a review of missing or conflicting evidence. A proposal or review never clears a source blocker, counts a sale, confirms posting or approves an action.');
+      add(section,'p','Synthetic evidence only. Live provider and account binding remain unverified.');
+      const canWrite=controls&&typeof handlers.proposeReconciliation==='function'&&typeof handlers.reviewReconciliation==='function';
+      const requirements=(parent,values)=>{
+        add(parent,'p','Evidence still required:');const list=add(parent,'ul','');
+        for(const text of Array.isArray(values)?values.slice(0,12):[])if(typeof text==='string')add(list,'li',text);
+      };
+      const evidence=(parent,record)=>{
+        const details=add(parent,'details','');details.dataset.memoryReconciliationEvidence='';add(details,'summary','Evidence behind this proposal');
+        const rows=Array.isArray(record.evidence)?record.evidence:[];
+        for(const row of rows.slice(0,20)){
+          if(!row||!['id','kind','subject','status','summary','sourceRef'].every(key=>typeof row[key]==='string')||
+            !Number.isSafeInteger(row.observedAt)||row.observedAt<0||row.observedAt>8.64e15)continue;
+          const entry=add(details,'article','');entry.dataset.memoryReconciliationEvidenceId=row.id;
+          add(entry,'strong',row.subject+' · '+row.kind+' · '+row.status);
+          add(entry,'p',row.summary);add(entry,'small',row.sourceRef+' · observed '+date.format(row.observedAt)+' UK');
+        }
+        if(!rows.length)add(details,'p','No additional retained evidence is available in this review dossier.');
+        if(record.evidenceTruncated||rows.length>20)add(details,'p','Showing up to 20 retained evidence summaries. The full evidence basis remains bound to this proposal.');
+      };
+      for(const candidate of reconciliation.candidates.slice(0,20)){
+        if(typeof candidate?.sourceId!=='string'||typeof candidate.version!=='string')continue;
+        const card=add(section,'article','');card.dataset.memoryReconciliationTarget=candidate.sourceId;
+        add(card,'strong',candidate.subject+' · '+candidate.domain+' source needs checking');
+        add(card,'p',candidate.reason);requirements(card,candidate.requirements);
+        const proof=add(card,'details','');add(proof,'summary','Source evidence for this review');
+        add(proof,'p',candidate.sourceRef);
+        if(Number.isSafeInteger(candidate.sourceObservedAt))add(proof,'p','Source observed '+date.format(candidate.sourceObservedAt)+' UK');
+        if(Number.isSafeInteger(candidate.expiresAt))add(proof,'p','Source freshness limit '+date.format(candidate.expiresAt)+' UK');
+        evidence(card,candidate);
+        if(candidate.proposalId)add(card,'p','An evidence review is already prepared for this source version.');
+        else if(canWrite&&candidate.proposalId===null){
+          const button=add(card,'button','Prepare evidence review');button.type='button';button.dataset.memoryPrepareReconciliation='';
+          button.addEventListener('click',()=>submit('proposeReconciliation',{sourceId:candidate.sourceId,version:candidate.version}));
+        }
+      }
+      for(const proposal of reconciliation.items.slice(0,20)){
+        if(typeof proposal?.id!=='string'||typeof proposal.version!=='string')continue;
+        const card=add(section,'article','');card.dataset.memoryReconciliationId=proposal.id;
+        const labels={proposed:'Proposed evidence review',reviewed:'Review recorded; evidence still required',superseded:'Historical proposal; source evidence changed'};
+        add(card,'strong',proposal.subject+' · '+(labels[proposal.status]??'Proposal needs checking'));
+        add(card,'p',proposal.reason);requirements(card,proposal.requirements);
+        evidence(card,proposal);
+        if(Number.isSafeInteger(proposal.createdAt))add(card,'p','Prepared '+date.format(proposal.createdAt)+' UK'+(proposal.audit?.actorUserId?' · Recorded by '+proposal.audit.actorUserId:''));
+        if(Number.isSafeInteger(proposal.reviewedAt))add(card,'p','Reviewed '+date.format(proposal.reviewedAt)+' UK'+(proposal.reviewAudit?.actorUserId?' · Recorded by '+proposal.reviewAudit.actorUserId:''));
+        if(canWrite&&proposal.canReview===true&&proposal.status==='proposed'){
+          const button=add(card,'button','Mark proposal reviewed');button.type='button';button.dataset.memoryReviewReconciliation='';
+          button.addEventListener('click',()=>submit('reviewReconciliation',{proposalId:proposal.id,version:proposal.version}));
+        }
+      }
+      if(!reconciliation.candidates.length&&!reconciliation.items.length)add(section,'p','No evidence review proposals in this snapshot.');
+      if(reconciliation.truncated||reconciliation.candidates.length>20||reconciliation.items.length>20)add(section,'p','This view shows a bounded set of evidence reviews. Older history is retained.');
+    }
     if(controls&&feed.ownerControls.rules.length){
       const edits=add(target,'details','');add(edits,'summary','Correct an owner rule');
       add(edits,'p','Corrections keep the previous rule in history. They do not approve or execute any action. Dates below use UTC.');

@@ -50,4 +50,6 @@ The live follow-on requires an authoritative retained receipt issuer, verified n
 
 ## Resume and next action
 
+The following proposal/review stage is recorded in [business-memory-reconciliation-checkpoint.md](business-memory-reconciliation-checkpoint.md). The receipt qualification results above remain evidence for this earlier milestone.
+
 Continue from this candidate on `codex/business-memory-release-candidate`; do not reapply earlier patches. The next safe local task is an explicit, bounded reconciliation proposal for conflicted receipts, preserving the disputed records and requiring the right fresh evidence rather than allowing an owner to mark a sale paid or a parcel posted. Until that contract is tested, conflicted collections stay blocked. The existing update schedule and external-action approval controls remain unchanged.

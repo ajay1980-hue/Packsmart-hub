@@ -1263,7 +1263,8 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const businessMemoryOrigin = `http://127.0.0.1:${req.socket.localPort}`;
       if (businessMemoryRoute) {
         if (!localBusinessMemory || req.method !== 'POST' ||
-          !['/api/business-memory/correct-rule', '/api/business-memory/acknowledge'].includes(pathname) ||
+          !['/api/business-memory/correct-rule', '/api/business-memory/acknowledge',
+            '/api/business-memory/propose-reconciliation', '/api/business-memory/review-reconciliation'].includes(pathname) ||
           req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') {
           send(res, 404, {error:'API route not found',code:'NOT_FOUND'}); return;
         }
@@ -1528,20 +1529,24 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             throw Object.assign(new Error('Memory controls require JSON'), {status:415,code:'CONTENT_TYPE_INVALID'});
           }
           const body = await jsonBody(req, 4096);
-          const correction = pathname === '/api/business-memory/correct-rule';
-          const fields = correction ? ['ruleId','version','value'] : ['actionId','version','urgency'];
+          const operation = {
+            '/api/business-memory/correct-rule':{method:'correctRule',fields:['ruleId','version','value']},
+            '/api/business-memory/acknowledge':{method:'acknowledge',fields:['actionId','version','urgency']},
+            '/api/business-memory/propose-reconciliation':{method:'proposeReconciliation',fields:['sourceId','version']},
+            '/api/business-memory/review-reconciliation':{method:'reviewReconciliation',fields:['proposalId','version']}
+          }[pathname];
+          const fields = operation.fields;
           if (Object.keys(body).length !== fields.length || fields.some(key => !Object.hasOwn(body,key))) {
             throw Object.assign(new Error('Unexpected memory request fields'), {status:400,code:'MEMORY_REQUEST_INVALID'});
           }
           const session = {workspaceId:auth.session.workspaceId,userId:auth.session.sub,sessionVersion:auth.session.sessionVersion};
           try {
-            const changed = correction ? await localBusinessMemory.correctRule(session,body,Date.now())
-              : await localBusinessMemory.acknowledge(session,body,Date.now());
+            const changed = await localBusinessMemory[operation.method](session,body,Date.now());
             const businessMemory = await localBusinessMemory.read(session,Date.now());
             send(res,200,{changed,businessMemory,externalWrites:false}); return;
           } catch (error) {
             const status = ['MEMORY_OWNER_REQUIRED','MEMORY_SCOPE_DENIED'].includes(error.code) ? 403
-              : ['MEMORY_CORRECTION_CONFLICT','MEMORY_EVENT_CONFLICT','STATE_CONFLICT'].includes(error.code) ? 409
+              : ['MEMORY_CORRECTION_CONFLICT','MEMORY_RECONCILIATION_CONFLICT','MEMORY_EVENT_CONFLICT','STATE_CONFLICT'].includes(error.code) ? 409
                 : ['MEMORY_RECORD_INVALID','MEMORY_VALUE_INVALID','MEMORY_CORRECTION_INVALID'].includes(error.code) ? 400
                   : ['MEMORY_CAPACITY','MEMORY_REVIEW_LIMIT','MEMORY_UNAVAILABLE','MEMORY_HISTORY_INVALID'].includes(error.code) ? 409 : 500;
             throw Object.assign(new Error(status === 409 ? 'Memory changed or is unavailable; refresh before reviewing again.'
