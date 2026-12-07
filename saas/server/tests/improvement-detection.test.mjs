@@ -59,3 +59,21 @@ test('tenant and dispatch source selection uses structured fields only', () => {
   state.workRecords[0].title = 'dispatch: job reopened again';
   assert.deepEqual(detectReopens(state, workspaceId), []);
 });
+
+test('reassigned work IDs need two fresh dispatch reopenings, including after restart', () => {
+  const state = seed();
+  let i = 4;
+  function append(source, status) {
+    const row = recordWork(state, {id: 'same-job', source, status, evidence: ['sample']});
+    row.history.at(-1).at = row.updatedAt = new Date(initial + i++ * 1000).toISOString();
+  }
+  append('stock', 'COMPLETED');
+  append('dispatch', 'PLANNED');
+  append('dispatch', 'COMPLETED');
+  append('dispatch', 'IN PROGRESS');
+  assert.deepEqual(detectReopens(JSON.parse(JSON.stringify(state)), workspaceId), []);
+  append('dispatch', 'COMPLETED');
+  append('dispatch', 'PLANNED');
+  assert.equal(detectReopens(state, workspaceId)[0].occurrences.length, 2);
+  assert.equal(state.workRecords[0].history.length, 10);
+});

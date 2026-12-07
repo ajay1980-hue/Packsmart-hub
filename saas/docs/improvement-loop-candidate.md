@@ -13,3 +13,10 @@ Two completed-to-open transitions for the same dispatch work record produced one
 Detection reads structured dispatch work history. The production dispatch writer's coverage of these transitions and authenticated hosted staging remain unverified. Missing or contradictory history yields insufficient evidence to raise this finding. Automatic delivery is disabled. Software changes, merges and deployments have separate authorization.
 
 To disable the loop in a rehearsal, omit improvementLoopRehearsal and restart the local service. Preserve the workspace snapshot and improvementReviewAudit. For a code rollback, revert the improvement-loop commit on the isolated branch and rerun the existing brain acceptance harness. This retains the independent brain change in 130a98b.
+
+7 December follow-up: the work writer now marks source changes in retained history.
+The detector counts only cycles since the most recent marker. Twenty improvement
+tests passed, including a dispatch → stock → dispatch reassignment and JSON reload.
+Older records cannot reveal historical source changes that were never recorded.
+Production dispatch history coverage still needs verification. Roll back this
+follow-up by reverting its commit; retain the original history.

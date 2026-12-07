@@ -20,7 +20,11 @@ export function recordWork(state, { id = `work_${crypto.randomUUID()}`, status =
   if (status === 'COMPLETED' && !details.evidence?.length) throw new Error('Completed work requires evidence');
   const record = { id, ...details, status, updatedAt: new Date().toISOString() };
   const previous = (state.workRecords || []).find(item => item.id === id);
-  record.history = [...(previous?.history || []), { status, at: record.updatedAt }];
+  const event = { status, at: record.updatedAt };
+  // The same work ID may be reassigned. Keep the full audit trail and mark
+  // where observations for the current source begin.
+  if (previous && previous.source !== record.source) event.sourceChanged = true;
+  record.history = [...(previous?.history || []), event];
   state.workRecords = [record, ...(state.workRecords || []).filter(item => item.id !== id)];
   return record;
 }

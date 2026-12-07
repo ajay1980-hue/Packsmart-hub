@@ -18,7 +18,8 @@ function normalizeHistory(record, workspaceId) {
   if (record.source !== 'dispatch' || !Array.isArray(record.history) || !record.history.length) return null;
   const events = [];
   const seen = new Map();
-  for (const event of record.history) {
+  const boundary = record.history.findLastIndex(event => event?.sourceChanged === true);
+  for (const event of record.history.slice(Math.max(0, boundary))) {
     if (!evidenceInWorkspace(event, workspaceId) || !statuses.has(event.status) || typeof event.at !== 'string') return null;
     const at = Date.parse(event.at);
     if (!Number.isFinite(at) || new Date(at).toISOString() !== event.at) return null;
