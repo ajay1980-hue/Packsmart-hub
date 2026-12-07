@@ -14,6 +14,8 @@ import {memoryFixtures,retainedOrder,paymentReceiptFixtures,carrierReceiptFixtur
 import {issueSyntheticPaymentReceiptBatch,inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
 import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
+import {issueSyntheticProtectedStagingBinding,issueSyntheticProtectedStagingReadback,
+ issueSyntheticProtectedStagingQualification} from '../lib/business-memory-reconciliation-staging.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
@@ -399,8 +401,19 @@ try{
   domain:currentPrimary.domain,provider:currentPrimary.provider,account:currentPrimary.account,collection:currentPrimary.collection,
   proposalId:currentPrimary.id,proposalVersion:currentPrimary.version,sourceObservedAt:resolutionSource.sourceObservedAt,
   snapshotDigest:resolutionSource.snapshotDigest,covered:currentPrimary.resolutionCoverage});
+ const stagingCommon={workspaceId:sessions[0].workspaceId,environment:'protected_staging',serviceId:'packsmart-ops-staging',
+  releaseCommit:'3'.repeat(40),provider:currentPrimary.provider,account:currentPrimary.account,providerObjectId:'packsmart-store-metadata'};
+ const stagingBinding=issueSyntheticProtectedStagingBinding({schema:'business-memory-synthetic-staging-binding/v1',...stagingCommon,
+  accessMode:'read_only',observedAt:resolutionAt-1,expiresAt:resolutionAt+60000,verifierRef:'config-verifier',evidenceDigest:'a'.repeat(64)});
+ const stagingReadback=issueSyntheticProtectedStagingReadback({schema:'business-memory-synthetic-staging-readback/v1',...stagingCommon,
+  collection:currentPrimary.collection,sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest,
+  observedAt:resolutionAt,expiresAt:resolutionAt+60000,verifierRef:'source-verifier',evidenceDigest:'b'.repeat(64)});
+ const stagingQualification=issueSyntheticProtectedStagingQualification({binding:stagingBinding,readback:stagingReadback,
+  scope:{workspaceId:sessions[0].workspaceId,domain:currentPrimary.domain,provider:currentPrimary.provider,account:currentPrimary.account,
+   collection:currentPrimary.collection,proposalId:currentPrimary.id,proposalVersion:currentPrimary.version,
+   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest},now:resolutionAt});
  assert.equal(await memory.recordSyntheticReconciliation(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
-  resolution:resolutionReceipt,source:{payment:resolutionBatch}},resolutionAt),true);
+  resolution:resolutionReceipt,qualification:stagingQualification,source:{payment:resolutionBatch}},resolutionAt),true);
  let resolutionView=await memory.read(sessions[0],resolutionAt);
  assert.equal(resolutionView.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolving');
  assert.equal(resolutionView.marketing.observedPaid,0,'resolution receipt alone cannot count a sale');
@@ -419,6 +432,8 @@ try{
   assert.equal(resolved.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolved');
   assert.equal(unresolved.reconciliation.items.find(p=>p.id===reviewedSecond.id).status,'reviewed');
   assert.match(await resolvedCommandCentre.card.textContent(),/Synthetic reconciliation applied; live authority remains unverified/);
+  assert.match(await resolvedCommandCentre.card.textContent(),/Protected-staging metadata qualified/);
+  assert.match(await resolvedCommandCentre.card.textContent(),/read-only evidence; not production authority/);
   assert.match(await resolvedCommandCentre.card.textContent(),/Production binding remains unverified/);
   assert.doesNotMatch(await unresolvedCommandCentre.card.textContent(),/Synthetic reconciliation applied/);
   assert.ok(await resolvedCommandCentre.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1));
@@ -437,7 +452,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; independently dual-attested read-only protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

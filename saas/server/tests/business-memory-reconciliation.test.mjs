@@ -3,14 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
 import {createLocalBusinessMemory,projectBusinessMemory} from '../lib/business-memory.mjs';
 import {memoryFixtures} from './business-memory-fixtures.mjs';
 import {issueSyntheticPaymentReceiptBatch,inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
 import {createSyntheticMemoryCarrierReceipt,inspectMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
+import {issueSyntheticProtectedStagingBinding,issueSyntheticProtectedStagingReadback,
+  issueSyntheticProtectedStagingQualification} from '../lib/business-memory-reconciliation-staging.mjs';
 
 const now=Date.UTC(2026,11,7,20);
+const releaseCommit='3'.repeat(40),hex=value=>value.repeat(64).slice(0,64);
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function paymentSnapshot(workspaceId,at=now){
  const capture={id:'capture-one',workspaceId,provider:'shopify',account:'synthetic-store',orderId:'same-order',
   transactionId:'same-transaction',kind:'capture',status:'succeeded',test:false,amountPence:3439,currency:'GBP',occurredAt:now-5000};
@@ -55,6 +60,28 @@ function resolutionReceipt(session,proposal,source){
   domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
   proposalId:proposal.id,proposalVersion:proposal.version,sourceObservedAt:source.sourceObservedAt,
   snapshotDigest:source.snapshotDigest,covered:proposal.resolutionCoverage});
+}
+function stagingQualification(session,proposal,source,at){
+ const common={workspaceId:session.workspaceId,environment:'protected_staging',serviceId:'packsmart-ops-staging',
+  releaseCommit,provider:proposal.provider,account:proposal.account,providerObjectId:proposal.domain+'-metadata-object'};
+ const binding=issueSyntheticProtectedStagingBinding({schema:'business-memory-synthetic-staging-binding/v1',...common,
+  accessMode:'read_only',observedAt:at-1,expiresAt:at+60000,verifierRef:'config-verifier',evidenceDigest:hex('a')});
+ const readback=issueSyntheticProtectedStagingReadback({schema:'business-memory-synthetic-staging-readback/v1',...common,
+  collection:proposal.collection,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,
+  observedAt:at,expiresAt:at+60000,verifierRef:'source-verifier',evidenceDigest:hex('b')});
+ const scope={workspaceId:session.workspaceId,domain:proposal.domain,provider:proposal.provider,account:proposal.account,
+  collection:proposal.collection,proposalId:proposal.id,proposalVersion:proposal.version,
+  sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest};
+ return issueSyntheticProtectedStagingQualification({binding,readback,scope,now:at});
+}
+async function preparePaymentResolution(memory,session,at=now+10){
+ const c=await candidate(memory,session,'payment',at);await memory.proposeReconciliation(session,proposeInput(c),at);
+ let item=(await memory.read(session,at)).reconciliation.items.find(row=>row.sourceId===c.sourceId&&row.sourceVersion===c.version);
+ await memory.reviewReconciliation(session,reviewInput(item),at);item=await proposal(memory,session,item.id,at);
+ const snapshot=paymentSnapshot(session.workspaceId,at);snapshot.receipts=snapshot.receipts.slice(0,1);
+ const batch=issueSyntheticPaymentReceiptBatch(snapshot),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,at);
+ return {item,batch,source,request:{proposalId:item.id,version:item.version,resolution:resolutionReceipt(session,item,source),
+  qualification:stagingQualification(session,item,source,at),source:{payment:batch}}};
 }
 
 test('one deterministic proposal and review preserve all source records and never approve, count or complete work',async t=>{
@@ -221,6 +248,14 @@ test('simultaneous duplicate proposal and review requests each append exactly on
  assert.equal((await entries(store,session)).length,before+2);
 });
 
+test('simultaneous duplicate protected-staging resolutions append exactly one journal record',async t=>{
+ const {memory,session,store}=await setup(t),prepared=await preparePaymentResolution(memory,session),before=(await entries(store,session)).length;
+ assert.deepEqual((await Promise.all([memory.recordSyntheticReconciliation(session,prepared.request,now+10),
+  memory.recordSyntheticReconciliation(session,prepared.request,now+10)])).sort(),[false,true]);
+ const rows=await entries(store,session);assert.equal(rows.length,before+1);
+ assert.equal(rows.filter(row=>row.kind==='reconciliation_resolution').length,1);
+});
+
 test('fresh revoked owner and session version checks protect both reconciliation operations',async t=>{
  for(const operation of ['propose','review'])for(const patch of [{active:false},{role:'staff'},{sessionVersion:2}]){
   const {memory,session,store}=await setup(t),c=await candidate(memory,session);
@@ -230,6 +265,16 @@ test('fresh revoked owner and session version checks protect both reconciliation
   await assert.rejects(operation==='propose'?memory.proposeReconciliation(session,proposeInput(c),now+1):
    memory.reviewReconciliation(session,reviewInput(item),now+1),/MEMORY_OWNER_REQUIRED/);
   assert.deepEqual(await entries(store,session),before);
+ }
+});
+
+test('fresh revoked owner and session version checks protect protected-staging resolution',async t=>{
+ for(const patch of [{active:false},{role:'staff'},{sessionVersion:2}]){
+  const {memory,session,store}=await setup(t),prepared=await preparePaymentResolution(memory,session),before=await entries(store,session);
+  const state=await store.get(session.workspaceId);Object.assign(state.users[0],patch);await store.save(session.workspaceId,state);
+  await assert.rejects(memory.recordSyntheticReconciliation(session,prepared.request,now+10),/MEMORY_OWNER_REQUIRED/);
+  assert.deepEqual((await entries(store,session)).filter(row=>row.kind==='reconciliation_resolution'),
+    before.filter(row=>row.kind==='reconciliation_resolution'));
  }
 });
 
@@ -262,6 +307,23 @@ test('a source replacement during an optimistic write cannot commit a proposal o
    memory.reviewReconciliation(session,reviewInput(item),now+2),/MEMORY_RECONCILIATION_CONFLICT/);
   assert.equal(raced,true);
   assert.deepEqual((await entries(store,session)).filter(row=>row.kind.startsWith('reconciliation_')),before);
+ }
+});
+
+test('protected-staging resolution retries recheck authority and exact source basis before commit',async t=>{
+ for(const race of ['authority','source']){
+  const {memory,session,store}=await setup(t),prepared=await preparePaymentResolution(memory,session),save=store.save.bind(store);let raced=false;
+  const before=(await entries(store,session)).filter(row=>row.kind==='reconciliation_resolution');
+  store.save=async(workspaceId,state,...args)=>{
+   if(!raced){raced=true;
+    if(race==='authority'){const latest=await store.get(workspaceId);latest.users[0].sessionVersion++;await save(workspaceId,latest);}
+    else await capture(memory,session,now+11);
+   }
+   return save(workspaceId,state,...args);
+  };
+  await assert.rejects(memory.recordSyntheticReconciliation(session,prepared.request,now+12),
+    race==='authority'?/MEMORY_OWNER_REQUIRED/:/MEMORY_RECONCILIATION_CONFLICT/);
+  assert.equal(raced,true);assert.deepEqual((await entries(store,session)).filter(row=>row.kind==='reconciliation_resolution'),before);
  }
 });
 
@@ -307,11 +369,14 @@ test('reviewed payment conflict resolves only after the exact covered synthetic 
  await memory.reviewReconciliation(session,reviewInput(item),now+1);item=(await memory.read(session,now+1)).reconciliation.items[0];
  const snapshot=paymentSnapshot(session.workspaceId,now+10);snapshot.receipts=snapshot.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(snapshot),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
- const receipt=resolutionReceipt(session,item,source),request={proposalId:item.id,version:item.version,resolution:receipt,source:{payment:batch}};
+ const receipt=resolutionReceipt(session,item,source),qualification=stagingQualification(session,item,source,now+10),
+  request={proposalId:item.id,version:item.version,resolution:receipt,qualification,source:{payment:batch}};
  assert.equal(await memory.recordSyntheticReconciliation(session,request,now+10),true);
  let p=await memory.read(session,now+10);assert.equal(p.reconciliation.items.find(row=>row.id===item.id).status,'resolving');
  assert.equal(p.reconciliation.items.find(row=>row.id===item.id).resolutionRecordedAt,now+10);
  assert.equal(p.reconciliation.items.find(row=>row.id===item.id).resolvedAt,null);
+ assert.equal(p.reconciliation.items.find(row=>row.id===item.id).resolutionQualification,'synthetic_protected_staging');
+ assert.equal(p.reconciliation.items.find(row=>row.id===item.id).resolutionReleaseCommit,releaseCommit);
  assert.equal(p.marketing.observedPaid,0,'resolution receipt alone is not payment evidence');
  assert.equal(await memory.recordSyntheticReconciliation(session,request,now+10),false);
  await memory.captureSyntheticSourceEvidence(session,{payment:batch},now+10);
@@ -329,7 +394,8 @@ test('reviewed carrier conflict needs the exact current booking scan before disp
  const token=createSyntheticMemoryCarrierReceipt(snapshot),carrier=carrierInput(token),expected={workspaceId:session.workspaceId,
   provider:'parcel2go',account:'synthetic-carrier',orderRef:'SAMPLE-PARCEL',booking:'old-label',bookedAt:now-9000,trackingRef:'same-tracking'};
  const inspected=inspectMemoryCarrierReceipt(token,expected,now+10),source={...inspected,collection:item.collection};
- const receipt=resolutionReceipt(session,item,source),request={proposalId:item.id,version:item.version,resolution:receipt,source:{carrier}};
+ const receipt=resolutionReceipt(session,item,source),qualification=stagingQualification(session,item,source,now+10),
+  request={proposalId:item.id,version:item.version,resolution:receipt,qualification,source:{carrier}};
  assert.equal(await memory.recordSyntheticReconciliation(session,request,now+10),true);
  assert.equal((await memory.read(session,now+10)).completed.length,0);
  await memory.captureSyntheticSourceEvidence(session,{carrier},now+10);
@@ -344,10 +410,12 @@ test('persisted reconciliation resolution edits, missing review and reordered so
  const snapshot=paymentSnapshot(session.workspaceId,now+10);snapshot.receipts=snapshot.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(snapshot),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
  await memory.recordSyntheticReconciliation(session,{proposalId:item.id,version:item.version,
-  resolution:resolutionReceipt(session,item,source),source:{payment:batch}},now+10);
+  resolution:resolutionReceipt(session,item,source),qualification:stagingQualification(session,item,source,now+10),source:{payment:batch}},now+10);
  await memory.captureSyntheticSourceEvidence(session,{payment:batch},now+10);
  const original=await store.get(session.workspaceId),mutations=[
   state=>{state.businessMemory.entries.find(row=>row.kind==='reconciliation_resolution').value.coverageDigest='0'.repeat(64);},
+  state=>{state.businessMemory.entries.find(row=>row.kind==='reconciliation_resolution').value.qualificationDigest='0'.repeat(64);},
+  state=>{state.businessMemory.entries.find(row=>row.kind==='reconciliation_resolution').value.releaseCommit='0'.repeat(39);},
   state=>{const row=state.businessMemory.entries.find(row=>row.kind==='reconciliation_resolution');row.value.sourceObservedAt=row.observedAt+1;},
   state=>{state.businessMemory.entries=state.businessMemory.entries.filter(row=>row.kind!=='reconciliation_review');},
   state=>{const rows=state.businessMemory.entries,resolutionIndex=rows.findIndex(row=>row.kind==='reconciliation_resolution'),reviewIndex=rows.findIndex(row=>row.kind==='reconciliation_review');const [resolution]=rows.splice(resolutionIndex,1);rows.splice(reviewIndex,0,resolution);},
@@ -362,13 +430,18 @@ test('plain, incomplete, foreign and changed reconciliation receipts cannot affe
  await memory.proposeReconciliation(session,proposeInput(c),now);let item=(await memory.read(session,now)).reconciliation.items[0];
  const snapshot=paymentSnapshot(session.workspaceId,now+10);snapshot.receipts=snapshot.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(snapshot),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
- const receipt=resolutionReceipt(session,item,source),base={proposalId:item.id,version:item.version,resolution:receipt,source:{payment:batch}};
+ const receipt=resolutionReceipt(session,item,source),qualification=stagingQualification(session,item,source,now+10),
+  base={proposalId:item.id,version:item.version,resolution:receipt,qualification,source:{payment:batch}};
  await assert.rejects(memory.recordSyntheticReconciliation(session,base,now+10),/MEMORY_RECONCILIATION_CONFLICT/,'proposal must be reviewed');
  await memory.reviewReconciliation(session,reviewInput(item),now+1);item=(await memory.read(session,now+1)).reconciliation.items[0];
+ const mismatchedQualification=stagingQualification(session,item,{...source,snapshotDigest:'9'.repeat(64)},now+10);
  const valid={...base,version:item.version},before=JSON.stringify(await store.readAll());
- for(const request of [{...valid,resolution:structuredClone(receipt)},{...valid,approved:true},{...valid,source:{}},
+ for(const request of [{...valid,resolution:structuredClone(receipt)},{...valid,qualification:structuredClone(qualification)},
+  {...valid,qualification:mismatchedQualification},
+  {...valid,approved:true},{...valid,source:{}},{proposalId:valid.proposalId,version:valid.version,resolution:valid.resolution,source:valid.source},
   {...valid,proposalId:'other-proposal'},{...valid,version:'0'.repeat(64)}])
   await assert.rejects(memory.recordSyntheticReconciliation(session,request,now+10),/MEMORY_/);
+ await assert.rejects(memory.recordSyntheticReconciliation(session,valid,now+60010),/MEMORY_RECONCILIATION_CONFLICT/);
  await assert.rejects(memory.recordSyntheticReconciliation(sessions['sample-second'],valid,now+10),/MEMORY_RECONCILIATION_CONFLICT/);
  assert.equal(JSON.stringify(await store.readAll()),before);
  assert.equal((await memory.read(session,now+10)).marketing.observedPaid,0);
@@ -381,7 +454,7 @@ test('a later contradiction reopens the source after a successful synthetic reco
  const positive=paymentSnapshot(session.workspaceId,now+10);positive.receipts=positive.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(positive),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
  await memory.recordSyntheticReconciliation(session,{proposalId:item.id,version:item.version,
-  resolution:resolutionReceipt(session,item,source),source:{payment:batch}},now+10);
+  resolution:resolutionReceipt(session,item,source),qualification:stagingQualification(session,item,source,now+10),source:{payment:batch}},now+10);
  await memory.captureSyntheticSourceEvidence(session,{payment:batch},now+10);
  assert.equal((await memory.read(session,now+10)).marketing.observedPaid,1);
  const conflict=paymentSnapshot(session.workspaceId,now+20);conflict.receipts.push({...conflict.receipts[0],amountPence:9999});
@@ -398,7 +471,7 @@ test('a contradiction appended later in the same millisecond is newer than the r
  const positive=paymentSnapshot(session.workspaceId,now+10);positive.receipts=positive.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(positive),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
  await memory.recordSyntheticReconciliation(session,{proposalId:item.id,version:item.version,
-  resolution:resolutionReceipt(session,item,source),source:{payment:batch}},now+10);
+  resolution:resolutionReceipt(session,item,source),qualification:stagingQualification(session,item,source,now+10),source:{payment:batch}},now+10);
  await memory.captureSyntheticSourceEvidence(session,{payment:batch},now+10);
  const conflict=paymentSnapshot(session.workspaceId,now+10);conflict.receipts.push({...conflict.receipts[0],amountPence:9999});
  await memory.captureSyntheticSourceEvidence(session,{payment:issueSyntheticPaymentReceiptBatch(conflict)},now+10);
@@ -408,14 +481,20 @@ test('a contradiction appended later in the same millisecond is newer than the r
 });
 
 test('reconciliation record and activation survive restart without cross-workspace leakage',async t=>{
- const {memory,session,sessions,options,env}=await setup(t),c=await candidate(memory,session,'payment');
+ const {memory,session,sessions,options,env,store}=await setup(t),c=await candidate(memory,session,'payment');
  await memory.proposeReconciliation(session,proposeInput(c),now);let item=(await memory.read(session,now)).reconciliation.items[0];
  await memory.reviewReconciliation(session,reviewInput(item),now+1);item=(await memory.read(session,now+1)).reconciliation.items[0];
  const snapshot=paymentSnapshot(session.workspaceId,now+10);snapshot.receipts=snapshot.receipts.slice(0,1);
  const batch=issueSyntheticPaymentReceiptBatch(snapshot),source=inspectSyntheticPaymentReceipts(session.workspaceId,batch,now+10);
  await memory.recordSyntheticReconciliation(session,{proposalId:item.id,version:item.version,
-  resolution:resolutionReceipt(session,item,source),source:{payment:batch}},now+10);
+  resolution:resolutionReceipt(session,item,source),qualification:stagingQualification(session,item,source,now+10),source:{payment:batch}},now+10);
  await memory.captureSyntheticSourceEvidence(session,{payment:batch},now+10);
+ const legacy=structuredClone(await store.get(session.workspaceId)),legacyRow=legacy.businessMemory.entries.find(row=>row.kind==='reconciliation_resolution');
+ delete legacyRow.value.qualificationKind;delete legacyRow.value.qualificationDigest;delete legacyRow.value.releaseCommit;
+ legacyRow.id='reconciliation_resolution_'+hash([session.workspaceId,item.id,item.version,source.sourceObservedAt,source.snapshotDigest]);
+ const legacyView=projectBusinessMemory(legacy,now+11);
+ assert.equal(legacyView.marketing.observedPaid,1);assert.equal(legacyView.reconciliation.items.find(row=>row.id===item.id).status,'resolved');
+ assert.equal(legacyView.reconciliation.items.find(row=>row.id===item.id).resolutionQualification,'legacy_local_synthetic');
  const restarted=createLocalBusinessMemory({...options,store:createStore(env)}),p=await restarted.read(session,now+11),other=await restarted.read(sessions['sample-second'],now+11);
  assert.equal(p.marketing.observedPaid,1);assert.equal(p.reconciliation.items.find(row=>row.id===item.id).status,'resolved');
  assert.equal(other.marketing.observedPaid,0);assert.equal(other.reconciliation.items.some(row=>row.id===item.id),false);

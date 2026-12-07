@@ -1,0 +1,15 @@
+Runvara signed-in Command Centre protected-staging acceptance
+Date: 2026-12-07 Europe/London (GMT)
+Runtime: Node 22.23.5 with local Chromium
+
+PASS
+
+- Two separate synthetic workspaces used real signed-in owner sessions.
+- Packsmart resolution required two independently described opaque read-only staging metadata receipts.
+- Workspace, service, release, provider account, provider object, collection and exact source snapshot were bound before resolution recording.
+- Resolution alone retained observedPaid=0; the separately captured exact payment source changed the proposal to resolved, observedPaid=1 and testOrdersExcluded=1.
+- The second workspace remained reviewed, observedPaid=0 and isolated.
+- Restart recovery retained the protected-staging qualification label and release reference.
+- All derived actions retained executionAllowed=false.
+- 0 provider calls; 0 external browser requests; 0 non-memory browser mutations.
+- Resolution and staging qualification have no HTTP route.

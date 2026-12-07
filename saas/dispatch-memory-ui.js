@@ -155,6 +155,8 @@
         if(Number.isSafeInteger(proposal.reviewedAt))add(card,'p','Reviewed '+date.format(proposal.reviewedAt)+' UK'+(proposal.reviewAudit?.actorUserId?' · Recorded by '+proposal.reviewAudit.actorUserId:''));
         if(Number.isSafeInteger(proposal.resolutionRecordedAt))add(card,'p','Resolution receipt recorded '+date.format(proposal.resolutionRecordedAt)+' UK'+
           (proposal.resolutionAudit?.actorUserId?' · Recorded by '+proposal.resolutionAudit.actorUserId:'')+' · Production binding remains unverified.');
+        if(proposal.resolutionQualification==='synthetic_protected_staging'&&typeof proposal.resolutionReleaseCommit==='string')
+          add(card,'p','Protected-staging metadata qualified · release '+proposal.resolutionReleaseCommit.slice(0,12)+' · read-only evidence; not production authority.');
         if(Number.isSafeInteger(proposal.resolvedAt))add(card,'p','Synthetic reconciliation applied '+date.format(proposal.resolvedAt)+' UK · Production binding remains unverified.');
         if(canWrite&&proposal.canReview===true&&proposal.status==='proposed'){
           const button=add(card,'button','Mark proposal reviewed');button.type='button';button.dataset.memoryReviewReconciliation='';

@@ -9,6 +9,7 @@ import {inspectMemoryOrderSource,missingMemoryOrderObservation,memoryOrderReview
 import {inspectSyntheticPaymentReceipts,MEMORY_PAYMENT_SOURCE_TTL_MS} from './business-memory-payment-source.mjs';
 import {inspectMemoryCarrierReceipt} from './business-memory-carrier-source.mjs';
 import {inspectSyntheticMemoryReconciliationReceipt} from './business-memory-reconciliation-source.mjs';
+import {inspectSyntheticProtectedStagingQualification} from './business-memory-reconciliation-staging.mjs';
 
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=8.64e15;
@@ -23,6 +24,8 @@ const auditFor=(session,operation,targetId,targetVersion)=>({actorUserId:session
   sessionVersion:session.sessionVersion,operation,targetId,targetVersion});
 const reconciliationKinds=new Set(['reconciliation_proposal','reconciliation_review','reconciliation_resolution']);
 const reconciliationLimit=100;
+const reconciliationResolutionBaseFields=['proposalId','proposalVersion','domain','collection','sourceObservedAt','snapshotDigest','coverageDigest'];
+const reconciliationResolutionQualificationFields=['qualificationKind','qualificationDigest','releaseCommit'];
 const fields={
   stock:['sku','locationId','sourceKind','authorRole','quantity','unit','inventoryBasis','coverage','assignee','dueAt','status'],
   payment:['provider','account','orderId','transactionId','mode','status','amountPence','currency','paidAt'],
@@ -36,7 +39,7 @@ const fields={
   receipt_observation:['domain','provider','account','collection','availability','reason'],
   reconciliation_proposal:['sourceId','sourceVersion','domain','collection'],
   reconciliation_review:['proposalId','proposalVersion'],
-  reconciliation_resolution:['proposalId','proposalVersion','domain','collection','sourceObservedAt','snapshotDigest','coverageDigest']
+  reconciliation_resolution:[...reconciliationResolutionBaseFields,...reconciliationResolutionQualificationFields]
 };
 const sources={stock:['confirmed_owner_rule','verified_count','confirmed_owner_supplier_decision'],
   payment:['verified_payment_read'],attribution:['verified_order_action_receipt','click_correlation'],
@@ -77,7 +80,7 @@ function validate(row,w,now){
     label:['orderRef','booking','bookedAt'],handover:['orderRef','booking','stage'],rule:['code','owner','dueAt'],prompt:['actionId','version','urgency'],
     order_observation:['provider','identity','collection','availability','reason'],receipt_observation:['domain','provider','account','collection','availability','reason'],
     reconciliation_proposal:fields.reconciliation_proposal,reconciliation_review:fields.reconciliation_review,
-    reconciliation_resolution:fields.reconciliation_resolution};
+    reconciliation_resolution:reconciliationResolutionBaseFields};
   if(required[row.kind].some(k=>!Object.hasOwn(v,k))) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='stock'&&(v.sourceKind!==row.sourceKind||row.subject!==v.sku+':'+v.locationId)) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='promise'&&(!time(v.dueAt)||v.dueAt<row.observedAt)||row.kind==='label'&&(!time(v.bookedAt)||v.bookedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
@@ -96,12 +99,17 @@ function validate(row,w,now){
         row.kind==='reconciliation_review'&&a.operation==='review_reconciliation'&&a.targetId===v.proposalId&&a.targetVersion===v.proposalVersion||
         row.kind==='reconciliation_resolution'&&a.operation==='apply_reconciliation'&&a.targetId===v.proposalId&&a.targetVersion===v.proposalVersion))fail('MEMORY_AUDIT_INVALID');
   }
+  const qualificationFields=row.kind==='reconciliation_resolution'?
+    reconciliationResolutionQualificationFields.filter(field=>Object.hasOwn(v,field)):[];
   if(reconciliationKinds.has(row.kind)&&(!row.audit||row.expiresAt!==null||row.supersedes!==null||row.sourceEvidence!==undefined||
     row.kind==='reconciliation_proposal'&&(!digest(v.sourceVersion)||!digest(v.collection)||!['payment','carrier'].includes(v.domain)||
       row.subject!==row.id||row.sourceRef!=='local-reconciliation-proposal')||
     row.kind==='reconciliation_review'&&(!digest(v.proposalVersion)||row.subject!==v.proposalId||row.sourceRef!=='local-reconciliation-review')||
     row.kind==='reconciliation_resolution'&&(!digest(v.proposalVersion)||!digest(v.collection)||!digest(v.snapshotDigest)||
-      !digest(v.coverageDigest)||!time(v.sourceObservedAt)||!['payment','carrier'].includes(v.domain)||row.subject!==v.proposalId||
+      !digest(v.coverageDigest)||!time(v.sourceObservedAt)||
+      qualificationFields.length!==0&&(qualificationFields.length!==reconciliationResolutionQualificationFields.length||
+        !digest(v.qualificationDigest)||v.qualificationKind!=='synthetic_protected_staging'||!/^[a-f0-9]{40}$/.test(v.releaseCommit))||
+      !['payment','carrier'].includes(v.domain)||row.subject!==v.proposalId||
       !/^synthetic-reconciliation:[a-f0-9]{64}$/.test(row.sourceRef))))
     fail('MEMORY_RECONCILIATION_INVALID');
   if(row.kind==='order_observation'&&(row.certainty!=='uncertain'||v.provider!=='shopify'||
@@ -150,7 +158,9 @@ function historySummary(row){
   if(row.kind==='receipt_observation')return `Synthetic ${v.domain} receipt source: ${v.availability}; ${v.reason}. Production binding remains unverified.`;
   if(row.kind==='reconciliation_proposal')return `Synthetic ${v.domain} evidence review proposed. Source verification and approval remain unchanged.`;
   if(row.kind==='reconciliation_review')return 'Evidence review recorded; no source verification, permission or completion was granted.';
-  if(row.kind==='reconciliation_resolution')return `Synthetic ${v.domain} reconciliation bound to one fresh source snapshot; live authority remains unverified.`;
+  if(row.kind==='reconciliation_resolution')return v.qualificationKind==='synthetic_protected_staging'?
+    `Synthetic ${v.domain} reconciliation bound to independently qualified protected-staging metadata and one fresh source snapshot; production authority remains unverified.`:
+    `Legacy synthetic ${v.domain} reconciliation bound to one fresh source snapshot; protected-staging and production authority remain unverified.`;
   return '';
 }
 function correctionValid(row,old){
@@ -252,12 +262,15 @@ export function projectBusinessMemory(state,now){
         reviewRows.set(v.proposalId,row);
       }else{
         const proposal=ids.get(v.proposalId),base=proposalBases.get(v.proposalId),review=reviewRows.get(v.proposalId);
+        const qualified=Object.hasOwn(v,'qualificationDigest');
         if(proposal?.kind!=='reconciliation_proposal'||!base||!review||v.proposalVersion!==hash(proposal)||
           !bases.some(c=>c.sourceId===proposal.value.sourceId&&c.version===proposal.value.sourceVersion)||
           v.domain!==base.domain||v.collection!==base.collection||v.sourceObservedAt<=base.sourceObservedAt||
           v.sourceObservedAt>row.observedAt||base.resolutionCoverage.some(covered=>covered.sourceObservedAt>=v.sourceObservedAt)||
           v.snapshotDigest===base.snapshotDigest||v.coverageDigest!==hash(base.resolutionCoverage)||!base.resolutionEligible||
-          row.id!=='reconciliation_resolution_'+hash([w,v.proposalId,v.proposalVersion,v.sourceObservedAt,v.snapshotDigest])||
+          row.id!=='reconciliation_resolution_'+hash(qualified?
+            [w,v.proposalId,v.proposalVersion,v.sourceObservedAt,v.snapshotDigest,v.qualificationDigest]:
+            [w,v.proposalId,v.proposalVersion,v.sourceObservedAt,v.snapshotDigest])||
           resolutionRows.has(v.proposalId))fail('MEMORY_HISTORY_INVALID');
         resolutionRows.set(v.proposalId,row);
       }
@@ -351,6 +364,9 @@ export function projectBusinessMemory(state,now){
       createdAt:row.observedAt,reviewedAt:review?.observedAt??null,audit:structuredClone(row.audit),
       ...(review?{reviewAudit:structuredClone(review.audit)}:{}),
       ...(resolutionRow?{resolutionRecordedAt:resolutionRow.observedAt,resolvedAt:applied?.observedAt??null,resolutionAudit:structuredClone(resolutionRow.audit),
+        resolutionQualification:resolutionRow.value.qualificationKind??'legacy_local_synthetic',
+        ...(resolutionRow.value.qualificationDigest?{resolutionQualificationDigest:resolutionRow.value.qualificationDigest,
+          resolutionReleaseCommit:resolutionRow.value.releaseCommit}:{}),
         resolutionSourceObservedAt:resolutionRow.value.sourceObservedAt,resolutionSnapshotDigest:resolutionRow.value.snapshotDigest}:{})};
   }).reverse();
   const reconciliation={schema:'business-memory-reconciliation/v1',qualification:'synthetic_only',productionReady:false,executionAllowed:false,
@@ -586,8 +602,9 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
     // alter payment or handover facts; the exact named source snapshot must be
     // captured separately before the reconciliation becomes effective.
     async recordSyntheticReconciliation(session,input,now){
-      if(!exact(input,['proposalId','version','resolution','source'])||!key(input.proposalId)||!digest(input.version)||
-        !input.resolution||typeof input.resolution!=='object'||!input.source||typeof input.source!=='object'||Array.isArray(input.source)||
+      if(!exact(input,['proposalId','version','resolution','qualification','source'])||!key(input.proposalId)||!digest(input.version)||
+        !input.resolution||typeof input.resolution!=='object'||!input.qualification||typeof input.qualification!=='object'||
+        !input.source||typeof input.source!=='object'||Array.isArray(input.source)||
         !time(now)||now>=253402300799999)fail('MEMORY_RECORD_INVALID');
       const {proposalId,version}=input;
       return change(session,(j,state)=>{
@@ -617,19 +634,24 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
         if(source.provider!==proposal.provider||source.account!==proposal.account||source.collection!==proposal.collection||
           source.sourceObservedAt<=proposal.sourceObservedAt||source.snapshotDigest===proposal.snapshotDigest||
           source.expiresAt<=now)fail('MEMORY_RECONCILIATION_CONFLICT');
+        const qualified=inspectSyntheticProtectedStagingQualification(input.qualification,{workspaceId:session.workspaceId,
+          domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
+          proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest},now);
+        if(qualified.status!=='verified')fail('MEMORY_RECONCILIATION_CONFLICT');
         const inspected=inspectSyntheticMemoryReconciliationReceipt(input.resolution,{workspaceId:session.workspaceId,
           domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
           proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,
           coverage:proposal.resolutionCoverage});
         if(inspected.status!=='verified')fail('MEMORY_RECONCILIATION_CONFLICT');
         const value={proposalId,proposalVersion:version,domain:proposal.domain,collection:proposal.collection,
-          sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,coverageDigest:inspected.coverageDigest};
+          sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,coverageDigest:inspected.coverageDigest,
+          qualificationKind:qualified.qualification,qualificationDigest:qualified.basisDigest,releaseCommit:qualified.releaseCommit};
         const existing=j.entries.find(row=>row.kind==='reconciliation_resolution'&&row.value.proposalId===proposalId);
         if(existing){
           if(hash(existing.value)===hash(value)&&existing.sourceRef==='synthetic-reconciliation:'+inspected.reference)return false;
           fail('MEMORY_RECONCILIATION_CONFLICT');
         }
-        const id='reconciliation_resolution_'+hash([session.workspaceId,proposalId,version,source.sourceObservedAt,source.snapshotDigest]);
+        const id='reconciliation_resolution_'+hash([session.workspaceId,proposalId,version,source.sourceObservedAt,source.snapshotDigest,qualified.basisDigest]);
         j.entries.push(validate({id,workspaceId:session.workspaceId,kind:'reconciliation_resolution',subject:proposalId,
           observedAt:now,receivedAt:now,expiresAt:null,supersedes:null,certainty:'verified',
           sourceRef:'synthetic-reconciliation:'+inspected.reference,sourceKind:'local_synthetic_reconciliation',value,

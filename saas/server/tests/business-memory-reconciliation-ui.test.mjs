@@ -43,8 +43,10 @@ test('proposal review binds exact proposal version and grants no approval or com
 });
 test('historical, reviewed, resolving, resolved and non-reviewable proposals never expose a review button',t=>{
   for(const patch of [{status:'superseded',canReview:true},{status:'reviewed',canReview:true,reviewedAt:now+1,reviewAudit:{actorUserId:'second-owner'}},
-    {status:'resolving',canReview:true,resolutionRecordedAt:now+2,resolvedAt:null,resolutionAudit:{actorUserId:'resolution-owner'}},
-    {status:'resolved',canReview:true,resolutionRecordedAt:now+2,resolvedAt:now+3,resolutionAudit:{actorUserId:'resolution-owner'}},{status:'proposed',canReview:false}]){
+    {status:'resolving',canReview:true,resolutionRecordedAt:now+2,resolvedAt:null,resolutionAudit:{actorUserId:'resolution-owner'},
+      resolutionQualification:'synthetic_protected_staging',resolutionReleaseCommit:'3'.repeat(40)},
+    {status:'resolved',canReview:true,resolutionRecordedAt:now+2,resolvedAt:now+3,resolutionAudit:{actorUserId:'resolution-owner'},
+      resolutionQualification:'synthetic_protected_staging',resolutionReleaseCommit:'3'.repeat(40)},{status:'proposed',canReview:false}]){
     const data=feed();Object.assign(data.reconciliation.items[0],patch);data.reconciliation.candidates[0].proposalId=proposal.id;
     const {target}=setup(t,{data});assert.equal(target.querySelector('[data-memory-review-reconciliation]'),null);assert.equal(target.querySelector('[data-memory-prepare-reconciliation]'),null);
     if(patch.status==='superseded')assert.match(target.textContent,/Historical proposal; source evidence changed/);
@@ -53,6 +55,7 @@ test('historical, reviewed, resolving, resolved and non-reviewable proposals nev
     if(patch.status==='resolved')assert.match(target.textContent,/Synthetic reconciliation applied; live authority remains unverified/);
     if(['resolving','resolved'].includes(patch.status)){
       assert.match(target.textContent,/Recorded by resolution-owner/);assert.match(target.textContent,/Production binding remains unverified/);
+      assert.match(target.textContent,/Protected-staging metadata qualified.*333333333333.*read-only evidence; not production authority/s);
     }
   }
 });
