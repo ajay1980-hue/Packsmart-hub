@@ -11,8 +11,9 @@ import {createStore,seedWorkspaceState} from '../lib/store.mjs';
 import {createSessionToken} from '../lib/security.mjs';
 import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
 import {memoryFixtures,retainedOrder,paymentReceiptFixtures,carrierReceiptFixture} from './business-memory-fixtures.mjs';
-import {issueSyntheticPaymentReceiptBatch} from '../lib/business-memory-payment-source.mjs';
+import {issueSyntheticPaymentReceiptBatch,inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
 import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
+import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
@@ -387,6 +388,47 @@ try{
    assert.equal(recovered.reconciliation.items.some(p=>p.id===(index===0?reviewedSecond:reviewedPrimary).id),false,'other tenant proposal is not visible');
   }finally{await recoveredView.ctx.close();}
  }
+ // Apply one exact local resolution receipt in the first workspace only. The
+ // receipt cannot count the order; the matching fresh source capture must be
+ // recorded separately. The second workspace remains reviewed and blocked.
+ const currentPrimary=(await memory.read(sessions[0],Date.now())).reconciliation.items.find(p=>p.id===reviewedPrimary.id);
+ const resolutionAt=Math.max(Date.now(),currentPrimary.sourceObservedAt+1);
+ const resolutionBatch=issueSyntheticPaymentReceiptBatch(paymentFixtures[0].batch([paymentFixtures[0].paid,paymentFixtures[0].test],resolutionAt));
+ const resolutionSource=inspectSyntheticPaymentReceipts(sessions[0].workspaceId,resolutionBatch,resolutionAt);
+ const resolutionReceipt=issueSyntheticMemoryReconciliationReceipt({schema:'business-memory-synthetic-reconciliation/v1',workspaceId:sessions[0].workspaceId,
+  domain:currentPrimary.domain,provider:currentPrimary.provider,account:currentPrimary.account,collection:currentPrimary.collection,
+  proposalId:currentPrimary.id,proposalVersion:currentPrimary.version,sourceObservedAt:resolutionSource.sourceObservedAt,
+  snapshotDigest:resolutionSource.snapshotDigest,covered:currentPrimary.resolutionCoverage});
+ assert.equal(await memory.recordSyntheticReconciliation(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
+  resolution:resolutionReceipt,source:{payment:resolutionBatch}},resolutionAt),true);
+ let resolutionView=await memory.read(sessions[0],resolutionAt);
+ assert.equal(resolutionView.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolving');
+ assert.equal(resolutionView.marketing.observedPaid,0,'resolution receipt alone cannot count a sale');
+ await memory.captureSyntheticSourceEvidence(sessions[0],{payment:resolutionBatch},resolutionAt);
+ resolutionView=await memory.read(sessions[0],resolutionAt);
+ assert.equal(resolutionView.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolved');
+ assert.equal(resolutionView.marketing.observedPaid,1);assert.equal(resolutionView.marketing.testOrdersExcluded,1);
+ assert.ok(resolutionView.actions.every(action=>action.executionAllowed===false));
+ await stop();await start();
+ const resolvedCommandCentre=await open(0,390),unresolvedCommandCentre=await open(1,390);
+ try{
+  await Promise.all([resolvedCommandCentre.card.waitFor({state:'visible'}),unresolvedCommandCentre.card.waitFor({state:'visible'})]);
+  const resolved=(await snapshot(resolvedCommandCentre.page)).dashboard.businessMemory;
+  const unresolved=(await snapshot(unresolvedCommandCentre.page)).dashboard.businessMemory;
+  assert.equal(resolved.marketing.observedPaid,1);assert.equal(unresolved.marketing.observedPaid,0);
+  assert.equal(resolved.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolved');
+  assert.equal(unresolved.reconciliation.items.find(p=>p.id===reviewedSecond.id).status,'reviewed');
+  assert.match(await resolvedCommandCentre.card.textContent(),/Synthetic reconciliation applied; live authority remains unverified/);
+  assert.match(await resolvedCommandCentre.card.textContent(),/Production binding remains unverified/);
+  assert.doesNotMatch(await unresolvedCommandCentre.card.textContent(),/Synthetic reconciliation applied/);
+  assert.ok(await resolvedCommandCentre.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1));
+  assert.ok(await unresolvedCommandCentre.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1));
+  if(evidenceDir){
+   await fs.mkdir(evidenceDir,{recursive:true});
+   await resolvedCommandCentre.card.screenshot({path:path.join(evidenceDir,'business-memory-resolution-packsmart-390.png')});
+   await unresolvedCommandCentre.card.screenshot({path:path.join(evidenceDir,'business-memory-resolution-second-workspace-390.png')});
+  }
+ }finally{await Promise.all([resolvedCommandCentre.ctx.close(),unresolvedCommandCentre.ctx.close()]);}
  // Demotion is checked using retained identity, not a forged cookie role.
  const staffState=await store.get(sessions[1].workspaceId);staffState.users[0].role='staff';await store.save(sessions[1].workspaceId,staffState);
  const staff=await open(1);
@@ -395,7 +437,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence without resolving payment blockers; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

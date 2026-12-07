@@ -1,0 +1,19 @@
+Runvara business-memory reconciliation resolution — focused verification
+Date: 2026-12-07 Europe/London (GMT)
+Runtime: Node 22.23.5
+
+Command scope:
+- tests/business-memory*.test.mjs
+- marketing/imported-order/business-scope evidence tests
+- dispatch rehearsal, learning, impact, tenancy and startup tests
+
+Result:
+- tests: 266
+- pass: 266
+- fail: 0
+- cancelled: 0
+- skipped: 0
+
+New coverage includes opaque-token integrity, exact proposal/source/coverage binding, payment and carrier activation, resolution-before-source separation, duplicate suppression, tenant isolation, restart recovery, copied/foreign/incomplete receipt rejection, persisted-history tampering, later contradictions and same-millisecond journal ordering.
+
+The complete tests/*.test.mjs server suite subsequently exited 0 on the same working tree.

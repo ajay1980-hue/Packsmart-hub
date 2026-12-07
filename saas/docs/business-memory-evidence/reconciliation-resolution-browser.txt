@@ -1,0 +1,17 @@
+Runvara signed-in Command Centre reconciliation resolution acceptance
+Date: 2026-12-07 Europe/London (GMT)
+Runtime: Node 22.23.5 with local Chromium
+
+PASS
+
+- Two separate synthetic workspaces used real signed-in owner sessions.
+- Exact-version reconciliation proposal and review survived child-process restart.
+- Packsmart resolution receipt alone left observedPaid=0 and status=resolving.
+- Capturing the exact separately bound fresh payment snapshot changed status to resolved, observedPaid=1 and testOrdersExcluded=1.
+- The second workspace remained reviewed, observedPaid=0 and could not see the Packsmart resolution.
+- Resolved and unresolved 390-pixel Command Centre views fit their viewport and retained the unverified-production warning.
+- All derived actions retained executionAllowed=false.
+- 0 provider calls; 0 external browser requests; 0 non-memory browser mutations.
+- Browser writes remained limited to the four existing bounded owner-memory endpoints. Resolution has no HTTP route.
+
+Screenshots are in the local release evidence directory under reconciliation-resolution-evidence/.

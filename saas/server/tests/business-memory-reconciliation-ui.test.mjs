@@ -41,12 +41,19 @@ test('proposal review binds exact proposal version and grants no approval or com
   assert.match(target.querySelector('[role=status]').textContent,/source remains blocked; no approval or completion was granted/);
   assert.doesNotMatch(target.textContent,/Completed on verified evidence/);
 });
-test('historical, reviewed and non-reviewable proposals never expose a review button',t=>{
-  for(const patch of [{status:'superseded',canReview:true},{status:'reviewed',canReview:true,reviewedAt:now+1,reviewAudit:{actorUserId:'second-owner'}},{status:'proposed',canReview:false}]){
+test('historical, reviewed, resolving, resolved and non-reviewable proposals never expose a review button',t=>{
+  for(const patch of [{status:'superseded',canReview:true},{status:'reviewed',canReview:true,reviewedAt:now+1,reviewAudit:{actorUserId:'second-owner'}},
+    {status:'resolving',canReview:true,resolutionRecordedAt:now+2,resolvedAt:null,resolutionAudit:{actorUserId:'resolution-owner'}},
+    {status:'resolved',canReview:true,resolutionRecordedAt:now+2,resolvedAt:now+3,resolutionAudit:{actorUserId:'resolution-owner'}},{status:'proposed',canReview:false}]){
     const data=feed();Object.assign(data.reconciliation.items[0],patch);data.reconciliation.candidates[0].proposalId=proposal.id;
     const {target}=setup(t,{data});assert.equal(target.querySelector('[data-memory-review-reconciliation]'),null);assert.equal(target.querySelector('[data-memory-prepare-reconciliation]'),null);
     if(patch.status==='superseded')assert.match(target.textContent,/Historical proposal; source evidence changed/);
     if(patch.status==='reviewed'){assert.match(target.textContent,/Review recorded; evidence still required/);assert.match(target.textContent,/Recorded by second-owner/);}
+    if(patch.status==='resolving')assert.match(target.textContent,/Resolution receipt recorded; matching source snapshot still required/);
+    if(patch.status==='resolved')assert.match(target.textContent,/Synthetic reconciliation applied; live authority remains unverified/);
+    if(['resolving','resolved'].includes(patch.status)){
+      assert.match(target.textContent,/Recorded by resolution-owner/);assert.match(target.textContent,/Production binding remains unverified/);
+    }
   }
 });
 test('reconciliation controls require the local owner gate and both explicit handlers',t=>{

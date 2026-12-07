@@ -145,12 +145,17 @@
       for(const proposal of reconciliation.items.slice(0,20)){
         if(typeof proposal?.id!=='string'||typeof proposal.version!=='string')continue;
         const card=add(section,'article','');card.dataset.memoryReconciliationId=proposal.id;
-        const labels={proposed:'Proposed evidence review',reviewed:'Review recorded; evidence still required',superseded:'Historical proposal; source evidence changed'};
+        const labels={proposed:'Proposed evidence review',reviewed:'Review recorded; evidence still required',
+          resolving:'Resolution receipt recorded; matching source snapshot still required',resolved:'Synthetic reconciliation applied; live authority remains unverified',
+          superseded:'Historical proposal; source evidence changed'};
         add(card,'strong',proposal.subject+' · '+(labels[proposal.status]??'Proposal needs checking'));
         add(card,'p',proposal.reason);requirements(card,proposal.requirements);
         evidence(card,proposal);
         if(Number.isSafeInteger(proposal.createdAt))add(card,'p','Prepared '+date.format(proposal.createdAt)+' UK'+(proposal.audit?.actorUserId?' · Recorded by '+proposal.audit.actorUserId:''));
         if(Number.isSafeInteger(proposal.reviewedAt))add(card,'p','Reviewed '+date.format(proposal.reviewedAt)+' UK'+(proposal.reviewAudit?.actorUserId?' · Recorded by '+proposal.reviewAudit.actorUserId:''));
+        if(Number.isSafeInteger(proposal.resolutionRecordedAt))add(card,'p','Resolution receipt recorded '+date.format(proposal.resolutionRecordedAt)+' UK'+
+          (proposal.resolutionAudit?.actorUserId?' · Recorded by '+proposal.resolutionAudit.actorUserId:'')+' · Production binding remains unverified.');
+        if(Number.isSafeInteger(proposal.resolvedAt))add(card,'p','Synthetic reconciliation applied '+date.format(proposal.resolvedAt)+' UK · Production binding remains unverified.');
         if(canWrite&&proposal.canReview===true&&proposal.status==='proposed'){
           const button=add(card,'button','Mark proposal reviewed');button.type='button';button.dataset.memoryReviewReconciliation='';
           button.addEventListener('click',()=>submit('reviewReconciliation',{proposalId:proposal.id,version:proposal.version}));

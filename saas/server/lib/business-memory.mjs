@@ -8,6 +8,7 @@ import {classifyMarketingOrderEvidence} from './marketing-order-evidence.mjs';
 import {inspectMemoryOrderSource,missingMemoryOrderObservation,memoryOrderReviewReason} from './business-memory-order-source.mjs';
 import {inspectSyntheticPaymentReceipts,MEMORY_PAYMENT_SOURCE_TTL_MS} from './business-memory-payment-source.mjs';
 import {inspectMemoryCarrierReceipt} from './business-memory-carrier-source.mjs';
+import {inspectSyntheticMemoryReconciliationReceipt} from './business-memory-reconciliation-source.mjs';
 
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=8.64e15;
@@ -20,7 +21,7 @@ const exact=(x,names)=>x&&typeof x==='object'&&!Array.isArray(x)&&
   Object.keys(x).length===names.length&&names.every(k=>Object.hasOwn(x,k));
 const auditFor=(session,operation,targetId,targetVersion)=>({actorUserId:session.userId,actorRole:'owner',
   sessionVersion:session.sessionVersion,operation,targetId,targetVersion});
-const reconciliationKinds=new Set(['reconciliation_proposal','reconciliation_review']);
+const reconciliationKinds=new Set(['reconciliation_proposal','reconciliation_review','reconciliation_resolution']);
 const reconciliationLimit=100;
 const fields={
   stock:['sku','locationId','sourceKind','authorRole','quantity','unit','inventoryBasis','coverage','assignee','dueAt','status'],
@@ -34,14 +35,15 @@ const fields={
   order_observation:['provider','identity','collection','availability','reason','financialStatus','fulfillmentStatus','cancelled','sourceFormat','manifestStatus','sourceCapturedAt','sourceDigest'],
   receipt_observation:['domain','provider','account','collection','availability','reason'],
   reconciliation_proposal:['sourceId','sourceVersion','domain','collection'],
-  reconciliation_review:['proposalId','proposalVersion']
+  reconciliation_review:['proposalId','proposalVersion'],
+  reconciliation_resolution:['proposalId','proposalVersion','domain','collection','sourceObservedAt','snapshotDigest','coverageDigest']
 };
 const sources={stock:['confirmed_owner_rule','verified_count','confirmed_owner_supplier_decision'],
   payment:['verified_payment_read'],attribution:['verified_order_action_receipt','click_correlation'],
   promise:['verified_owner_commitment'],label:['verified_paid_booking'],handover:['verified_carrier_tracking'],
   rule:['verified_owner_decision'],prompt:['local_prompt_acknowledgement'],order_observation:['retained_order_snapshot'],
   receipt_observation:['local_synthetic_receipt_read'],reconciliation_proposal:['local_reconciliation_proposal'],
-  reconciliation_review:['local_reconciliation_review']};
+  reconciliation_review:['local_reconciliation_review'],reconciliation_resolution:['local_synthetic_reconciliation']};
 const empty=()=>({schema:'runvara-business-memory/v1',entries:[]});
 function journal(state){
   const j=state.businessMemory??empty();
@@ -65,7 +67,7 @@ function validate(row,w,now){
   // Structured identifiers and numbers only: never retain inbox text or secrets.
   for(const [k,v] of Object.entries(row.value)) if(typeof v==='string'?!key(v):!Number.isSafeInteger(v)||v<0) fail('MEMORY_VALUE_INVALID');
   const v=row.value;
-  const numeric=new Set(['quantity','dueAt','bookedAt','paidAt','actionAt','linkedAt','amountPence','sourceCapturedAt']);
+  const numeric=new Set(['quantity','dueAt','bookedAt','paidAt','actionAt','linkedAt','amountPence','sourceCapturedAt','sourceObservedAt']);
   for(const [name,value] of Object.entries(v)) {
     if(numeric.has(name)?!Number.isSafeInteger(value):!key(value)) fail('MEMORY_VALUE_INVALID');
     if(name.endsWith('At')&&!time(value)) fail('MEMORY_VALUE_INVALID');
@@ -74,7 +76,8 @@ function validate(row,w,now){
     attribution:['provider','account','orderId','transactionId','actionId','actionAt','linkedAt'],promise:['orderRef','owner','dueAt'],
     label:['orderRef','booking','bookedAt'],handover:['orderRef','booking','stage'],rule:['code','owner','dueAt'],prompt:['actionId','version','urgency'],
     order_observation:['provider','identity','collection','availability','reason'],receipt_observation:['domain','provider','account','collection','availability','reason'],
-    reconciliation_proposal:fields.reconciliation_proposal,reconciliation_review:fields.reconciliation_review};
+    reconciliation_proposal:fields.reconciliation_proposal,reconciliation_review:fields.reconciliation_review,
+    reconciliation_resolution:fields.reconciliation_resolution};
   if(required[row.kind].some(k=>!Object.hasOwn(v,k))) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='stock'&&(v.sourceKind!==row.sourceKind||row.subject!==v.sku+':'+v.locationId)) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='promise'&&(!time(v.dueAt)||v.dueAt<row.observedAt)||row.kind==='label'&&(!time(v.bookedAt)||v.bookedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
@@ -90,12 +93,16 @@ function validate(row,w,now){
         row.kind==='prompt'&&a.operation==='acknowledge'&&a.targetId===v.actionId&&a.targetVersion===v.version&&
         row.subject===v.actionId&&row.sourceRef==='local-owner-review'&&row.expiresAt===null&&row.supersedes===null||
         row.kind==='reconciliation_proposal'&&a.operation==='propose_reconciliation'&&a.targetId===v.sourceId&&a.targetVersion===v.sourceVersion||
-        row.kind==='reconciliation_review'&&a.operation==='review_reconciliation'&&a.targetId===v.proposalId&&a.targetVersion===v.proposalVersion))fail('MEMORY_AUDIT_INVALID');
+        row.kind==='reconciliation_review'&&a.operation==='review_reconciliation'&&a.targetId===v.proposalId&&a.targetVersion===v.proposalVersion||
+        row.kind==='reconciliation_resolution'&&a.operation==='apply_reconciliation'&&a.targetId===v.proposalId&&a.targetVersion===v.proposalVersion))fail('MEMORY_AUDIT_INVALID');
   }
   if(reconciliationKinds.has(row.kind)&&(!row.audit||row.expiresAt!==null||row.supersedes!==null||row.sourceEvidence!==undefined||
     row.kind==='reconciliation_proposal'&&(!digest(v.sourceVersion)||!digest(v.collection)||!['payment','carrier'].includes(v.domain)||
       row.subject!==row.id||row.sourceRef!=='local-reconciliation-proposal')||
-    row.kind==='reconciliation_review'&&(!digest(v.proposalVersion)||row.subject!==v.proposalId||row.sourceRef!=='local-reconciliation-review')))
+    row.kind==='reconciliation_review'&&(!digest(v.proposalVersion)||row.subject!==v.proposalId||row.sourceRef!=='local-reconciliation-review')||
+    row.kind==='reconciliation_resolution'&&(!digest(v.proposalVersion)||!digest(v.collection)||!digest(v.snapshotDigest)||
+      !digest(v.coverageDigest)||!time(v.sourceObservedAt)||!['payment','carrier'].includes(v.domain)||row.subject!==v.proposalId||
+      !/^synthetic-reconciliation:[a-f0-9]{64}$/.test(row.sourceRef))))
     fail('MEMORY_RECONCILIATION_INVALID');
   if(row.kind==='order_observation'&&(row.certainty!=='uncertain'||v.provider!=='shopify'||
     ![v.identity,v.collection].every(x=>/^[a-f0-9]{64}$/.test(x))||
@@ -143,6 +150,7 @@ function historySummary(row){
   if(row.kind==='receipt_observation')return `Synthetic ${v.domain} receipt source: ${v.availability}; ${v.reason}. Production binding remains unverified.`;
   if(row.kind==='reconciliation_proposal')return `Synthetic ${v.domain} evidence review proposed. Source verification and approval remain unchanged.`;
   if(row.kind==='reconciliation_review')return 'Evidence review recorded; no source verification, permission or completion was granted.';
+  if(row.kind==='reconciliation_resolution')return `Synthetic ${v.domain} reconciliation bound to one fresh source snapshot; live authority remains unverified.`;
   return '';
 }
 function correctionValid(row,old){
@@ -159,6 +167,11 @@ function resolution(rows,now){
   const head=heads[0];
   return {status:head.certainty!=='verified'?'uncertain':head.expiresAt!==null&&head.expiresAt<=now||
     head.kind==='stock'&&head.sourceKind==='verified_count'&&now-head.observedAt>86400000?'stale':'current',rows:heads,head};
+}
+function reconciliationCoverage(entries,collection){
+  return entries.filter(row=>['receipt_observation','payment','handover'].includes(row.kind)&&row.sourceEvidence?.collection===collection)
+    .map(row=>({id:row.id,version:hash(row),sourceObservedAt:row.sourceEvidence.sourceObservedAt,
+      snapshotDigest:row.sourceEvidence.snapshotDigest})).sort((a,b)=>a.id.localeCompare(b.id));
 }
 
 // Reconciliation binds a dossier to the complete current source basis. Clock
@@ -203,10 +216,12 @@ function reconciliationCandidates(entries,workspaceId,now){
     requirements.push('This dossier is synthetic qualification only. Live account binding, any verification-latch clearance and external activation require a separately implemented and approved path.');
     const evidence=related.flatMap(r=>r.rows.map(row=>({id:row.id,kind:row.kind,subject:row.subject,status:r.status,
       summary:historySummary(row),observedAt:row.observedAt,sourceRef:row.sourceRef})));
+    const resolutionCoverage=reconciliationCoverage(entries,s.collection),resolutionEligible=resolutionCoverage.length>0&&resolutionCoverage.length<=100;
     candidates.push({sourceId:source.id,version,subject:source.subject,domain,collection:s.collection,
       provider:s.provider,account:s.account,reason,requirements,sourceObservedAt:s.sourceObservedAt,expiresAt,
       sourceRef:source.sourceRef,snapshotDigest:s.snapshotDigest,sourceStatus:sourceState.status,freshness,
       evidence:evidence.slice(0,20),evidenceCount:evidence.length,evidenceTruncated:evidence.length>20,
+      resolutionCoverage:resolutionCoverage.slice(0,100),resolutionCoverageCount:resolutionCoverage.length,resolutionEligible,
       qualification:'synthetic_only',productionReady:false,executionAllowed:false});
   }
   return candidates.sort((a,b)=>a.collection.localeCompare(b.collection));
@@ -215,7 +230,7 @@ function reconciliationCandidates(entries,workspaceId,now){
 export function projectBusinessMemory(state,now){
   const w=state.workspace.id,j=journal(state),groups=new Map();
   // Revalidate persisted bytes. Corrupt or foreign records fail closed, never leak.
-  const ids=new Map(),proposalBases=new Map(),reviewRows=new Map();
+  const ids=new Map(),proposalBases=new Map(),reviewRows=new Map(),resolutionRows=new Map();
   for(const [index,row] of j.entries.entries()){
     validate(row,w,now);
     if(ids.has(row.id)||row.supersedes&&!correctionValid(row,ids.get(row.supersedes))||
@@ -229,12 +244,22 @@ export function projectBusinessMemory(state,now){
         if(!base||base.domain!==v.domain||base.collection!==v.collection||
           row.id!=='reconciliation_'+hash([w,v.sourceId,v.sourceVersion]))fail('MEMORY_HISTORY_INVALID');
         proposalBases.set(row.id,base);
-      }else{
+      }else if(row.kind==='reconciliation_review'){
         const proposal=ids.get(v.proposalId);
         if(proposal?.kind!=='reconciliation_proposal'||v.proposalVersion!==hash(proposal)||
           !bases.some(c=>c.sourceId===proposal.value.sourceId&&c.version===proposal.value.sourceVersion)||
           row.id!=='reconciliation_review_'+hash([w,v.proposalId,v.proposalVersion])||reviewRows.has(v.proposalId))fail('MEMORY_HISTORY_INVALID');
         reviewRows.set(v.proposalId,row);
+      }else{
+        const proposal=ids.get(v.proposalId),base=proposalBases.get(v.proposalId),review=reviewRows.get(v.proposalId);
+        if(proposal?.kind!=='reconciliation_proposal'||!base||!review||v.proposalVersion!==hash(proposal)||
+          !bases.some(c=>c.sourceId===proposal.value.sourceId&&c.version===proposal.value.sourceVersion)||
+          v.domain!==base.domain||v.collection!==base.collection||v.sourceObservedAt<=base.sourceObservedAt||
+          v.sourceObservedAt>row.observedAt||base.resolutionCoverage.some(covered=>covered.sourceObservedAt>=v.sourceObservedAt)||
+          v.snapshotDigest===base.snapshotDigest||v.coverageDigest!==hash(base.resolutionCoverage)||!base.resolutionEligible||
+          row.id!=='reconciliation_resolution_'+hash([w,v.proposalId,v.proposalVersion,v.sourceObservedAt,v.snapshotDigest])||
+          resolutionRows.has(v.proposalId))fail('MEMORY_HISTORY_INVALID');
+        resolutionRows.set(v.proposalId,row);
       }
     }
     ids.set(row.id,row);
@@ -315,12 +340,18 @@ export function projectBusinessMemory(state,now){
   const unique=[...new Map(actions.map(a=>[a.actionId,a])).values()].sort((a,b)=>a.priority-b.priority||(a.dueAt??Infinity)-(b.dueAt??Infinity)||a.actionId.localeCompare(b.actionId));
   const candidates=reconciliationCandidates(j.entries,w,now);
   const items=j.entries.filter(r=>r.kind==='reconciliation_proposal').map(row=>{
-    const base=proposalBases.get(row.id),review=reviewRows.get(row.id);
+    const base=proposalBases.get(row.id),review=reviewRows.get(row.id),resolutionRow=resolutionRows.get(row.id);
     const active=candidates.some(c=>c.sourceId===row.value.sourceId&&c.version===row.value.sourceVersion);
+    const applied=resolutionRow&&j.entries.find(candidate=>candidate.kind==='receipt_observation'&&candidate.observedAt>=resolutionRow.observedAt&&
+      candidate.sourceEvidence?.collection===resolutionRow.value.collection&&
+      candidate.sourceEvidence.sourceObservedAt===resolutionRow.value.sourceObservedAt&&
+      candidate.sourceEvidence.snapshotDigest===resolutionRow.value.snapshotDigest);
     return {...structuredClone(base),id:row.id,version:hash(row),sourceVersion:row.value.sourceVersion,
-      status:active?(review?'reviewed':'proposed'):'superseded',canReview:active&&!review,
+      status:resolutionRow?(applied?'resolved':'resolving'):active?(review?'reviewed':'proposed'):'superseded',canReview:active&&!review&&!resolutionRow,
       createdAt:row.observedAt,reviewedAt:review?.observedAt??null,audit:structuredClone(row.audit),
-      ...(review?{reviewAudit:structuredClone(review.audit)}:{})};
+      ...(review?{reviewAudit:structuredClone(review.audit)}:{}),
+      ...(resolutionRow?{resolutionRecordedAt:resolutionRow.observedAt,resolvedAt:applied?.observedAt??null,resolutionAudit:structuredClone(resolutionRow.audit),
+        resolutionSourceObservedAt:resolutionRow.value.sourceObservedAt,resolutionSnapshotDigest:resolutionRow.value.snapshotDigest}:{})};
   }).reverse();
   const reconciliation={schema:'business-memory-reconciliation/v1',qualification:'synthetic_only',productionReady:false,executionAllowed:false,
     candidates:candidates.slice(0,reconciliationLimit).map(c=>({...c,proposalId:items.find(p=>p.sourceId===c.sourceId&&p.sourceVersion===c.version)?.id??null})),
@@ -334,7 +365,8 @@ export function projectBusinessMemory(state,now){
       urgency:r.value.urgency,observedAt:r.observedAt,audit:structuredClone(r.audit)})),
     reconciliation,
     history:j.entries.filter(r=>r.kind!=='prompt').map(r=>({id:r.id,kind:r.kind,subject:r.subject,source:r.sourceRef,observedAt:r.observedAt,summary:historySummary(r),
-      status:r.kind==='reconciliation_proposal'?items.find(p=>p.id===r.id).status:r.kind==='reconciliation_review'?'reviewed':
+      status:r.kind==='reconciliation_proposal'?items.find(p=>p.id===r.id).status:
+        r.kind==='reconciliation_review'?'reviewed':r.kind==='reconciliation_resolution'?'recorded':
         j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status,...(r.audit?{audit:structuredClone(r.audit)}:{}),
       ...(r.sourceEvidence?{qualification:'synthetic_only',sourceObservedAt:r.sourceEvidence.sourceObservedAt,
         ...(r.sourceEvidence.eventObservedAt!==undefined?{eventObservedAt:r.sourceEvidence.eventObservedAt}:{})}:{})})),
@@ -380,14 +412,29 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
         const metadata=(source,domain,identity,binding,collection=source.collection)=>({qualification:'synthetic_only',domain,
           provider:source.provider,account:source.account,collection,identity,sourceObservedAt:source.sourceObservedAt,
           snapshotDigest:source.snapshotDigest,binding});
+        const reconciliationCutoff=(source,collection)=>{
+          const resolutions=j.entries.map((row,index)=>({row,index})).filter(({row})=>
+            row.kind==='reconciliation_resolution'&&row.value.collection===collection).reverse();
+          for(const {row,index} of resolutions){
+            const exactSource=row.value.sourceObservedAt===source.sourceObservedAt&&row.value.snapshotDigest===source.snapshotDigest;
+            const activated=j.entries.some(candidate=>candidate.kind==='receipt_observation'&&candidate.observedAt>=row.observedAt&&
+              candidate.sourceEvidence?.collection===collection&&candidate.sourceEvidence.sourceObservedAt===row.value.sourceObservedAt&&
+              candidate.sourceEvidence.snapshotDigest===row.value.snapshotDigest);
+            if(exactSource||activated)return {observedAt:row.observedAt,index};
+          }
+          return null;
+        };
         const checkSource=(source,collection)=>{
           if(!source.scopeValid||!digest(collection)||!time(source.sourceObservedAt)||source.sourceObservedAt>now)fail('MEMORY_SOURCE_INVALID');
           const previous=heads(j.entries.filter(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection));
           if(previous.length>1)fail('MEMORY_SOURCE_CONFLICT');
           const old=previous[0];
           if(old&&source.sourceObservedAt<old.sourceEvidence.sourceObservedAt)fail('MEMORY_SOURCE_TIME_NOT_ADVANCED');
-          return Boolean(j.entries.some(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection&&/conflict/.test(r.value.reason))||
-            old&&source.sourceObservedAt===old.sourceEvidence.sourceObservedAt&&source.snapshotDigest!==old.sourceEvidence.snapshotDigest);
+          const cutoff=reconciliationCutoff(source,collection);
+          const conflicted=j.entries.some(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection&&
+            /conflict/.test(r.value.reason)&&(cutoff===null||j.entries.indexOf(r)>cutoff.index))||
+            old&&source.sourceObservedAt===old.sourceEvidence.sourceObservedAt&&source.snapshotDigest!==old.sourceEvidence.snapshotDigest;
+          return {conflicted:Boolean(conflicted),cutoff};
         };
         const observe=(source,domain,collection,binding,available,reason)=>{
           const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
@@ -398,7 +445,8 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
         };
         if(Object.hasOwn(input,'payment')){
           const source={...inspectSyntheticPaymentReceipts(session.workspaceId,input.payment,now)};
-          if(checkSource(source,source.collection)){source.complete=false;source.payments=[];source.reason='source_snapshot_conflict';}
+          const sourceCheck=checkSource(source,source.collection);
+          if(sourceCheck.conflicted){source.complete=false;source.payments=[];source.reason='source_snapshot_conflict';}
           // Reader source identity is immutable fixture provenance; it is not a
           // statement that a live account has been authenticated.
           if(source.provider!=='shopify'||!key(source.account))fail('MEMORY_SOURCE_INVALID');
@@ -413,10 +461,12 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
             let certainty=item.certainty;
             const prior=j.entries.filter(r=>r.kind==='payment'&&r.sourceEvidence?.identity===item.identity);
             if(certainty==='verified'&&value.mode==='live'&&value.status==='captured'){
-              const negative=prior.some(r=>/refund/.test(r.value.status));
-              const revised=prior.some(r=>['captured','refunded','partially_refunded','refund_pending'].includes(r.value.status)&&
+              const relevant=prior.filter(r=>sourceCheck.cutoff===null||j.entries.indexOf(r)>sourceCheck.cutoff.index);
+              const negative=relevant.some(r=>/refund/.test(r.value.status));
+              const revised=relevant.some(r=>['captured','refunded','partially_refunded','refund_pending'].includes(r.value.status)&&
                 ['transactionId','amountPence','currency','paidAt','mode'].some(k=>r.value[k]!==value[k]));
-              const rebound=j.entries.some(r=>r.kind==='payment'&&r.value.provider===value.provider&&r.value.account===value.account&&
+              const rebound=j.entries.some(r=>r.kind==='payment'&&(sourceCheck.cutoff===null||j.entries.indexOf(r)>sourceCheck.cutoff.index)&&
+                r.value.provider===value.provider&&r.value.account===value.account&&
                 r.value.transactionId===value.transactionId&&['orderId','amountPence','currency','paidAt','mode'].some(k=>r.value[k]!==value[k]));
               if(negative||revised||rebound){certainty='uncertain';value.status=negative?'refund_unreconciled':rebound?'transaction_binding_conflict':'payment_revision_unreconciled';}
             }
@@ -438,11 +488,12 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
           const l=label.head.value,expected={workspaceId:session.workspaceId,provider:c.provider,account:c.account,
             orderRef:l.orderRef,booking:l.booking,bookedAt:l.bookedAt,trackingRef:c.trackingRef};
           const source=inspectMemoryCarrierReceipt(c.receipt,expected,now),collection=hash([session.workspaceId,c.subject,c.provider,c.account]);
-          const conflicted=checkSource(source,collection);
+          const sourceCheck=checkSource(source,collection),conflicted=sourceCheck.conflicted;
           const binding=hash([c.provider,c.account,c.trackingRef]),previous=heads(j.entries.filter(r=>r.kind==='handover'&&r.subject===c.subject));
           if(previous.some(r=>r.value.booking===l.booking&&r.sourceEvidence&&r.sourceEvidence.binding!==binding))fail('MEMORY_SOURCE_INVALID');
           let verified=source.status==='verified'&&!conflicted,reason=conflicted?'source_snapshot_conflict':source.reason;
-          if(j.entries.some(r=>r.kind==='handover'&&r.subject===c.subject&&r.value.booking===l.booking&&
+          if(j.entries.some(r=>r.kind==='handover'&&(sourceCheck.cutoff===null||j.entries.indexOf(r)>sourceCheck.cutoff.index)&&
+            r.subject===c.subject&&r.value.booking===l.booking&&
             /cancelled|refunded|returned_to_sender|delivery_failed/.test(r.value.stage))){verified=false;reason='booking_negative_evidence_unreconciled';}
           const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
           put({kind:'handover',subject:c.subject,sourceKind:'verified_carrier_tracking',sourceRef:source.sourceRef,
@@ -528,6 +579,61 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
           observedAt:now,receivedAt:now,expiresAt:null,supersedes:null,certainty:'verified',
           sourceRef:'local-reconciliation-review',sourceKind:'local_reconciliation_review',value:{proposalId,proposalVersion:version},
           audit:auditFor(session,'review_reconciliation',proposalId,version)},session.workspaceId,now));
+        return true;
+      });
+    },
+    // Trusted local qualification only. Recording this receipt does not itself
+    // alter payment or handover facts; the exact named source snapshot must be
+    // captured separately before the reconciliation becomes effective.
+    async recordSyntheticReconciliation(session,input,now){
+      if(!exact(input,['proposalId','version','resolution','source'])||!key(input.proposalId)||!digest(input.version)||
+        !input.resolution||typeof input.resolution!=='object'||!input.source||typeof input.source!=='object'||Array.isArray(input.source)||
+        !time(now)||now>=253402300799999)fail('MEMORY_RECORD_INVALID');
+      const {proposalId,version}=input;
+      return change(session,(j,state)=>{
+        const view=projectBusinessMemory(state,now),proposal=view.reconciliation.items.find(item=>item.id===proposalId&&item.version===version);
+        if(!proposal||!['reviewed','resolving','resolved'].includes(proposal.status)||!proposal.resolutionEligible)
+          fail('MEMORY_RECONCILIATION_CONFLICT');
+        let source;
+        if(proposal.domain==='payment'){
+          if(!exact(input.source,['payment']))fail('MEMORY_SOURCE_INVALID');
+          source=inspectSyntheticPaymentReceipts(session.workspaceId,input.source.payment,now);
+          if(!source.scopeValid||!source.complete)fail('MEMORY_SOURCE_INVALID');
+        }else{
+          if(!exact(input.source,['carrier']))fail('MEMORY_SOURCE_INVALID');
+          const c=input.source.carrier;
+          if(!exact(c,['receipt','subject','provider','account','trackingRef'])||![c.subject,c.provider,c.account,c.trackingRef].every(key))
+            fail('MEMORY_SOURCE_INVALID');
+          const promise=resolution(j.entries.filter(r=>r.kind==='promise'&&r.subject===c.subject),now);
+          const label=resolution(j.entries.filter(r=>r.kind==='label'&&r.subject===c.subject),now);
+          if(promise.status!=='current'||label.status!=='current'||label.head.value.orderRef!==promise.head.value.orderRef||
+            label.head.value.bookedAt<promise.head.observedAt)fail('MEMORY_SOURCE_INVALID');
+          const l=label.head.value,expected={workspaceId:session.workspaceId,provider:c.provider,account:c.account,
+            orderRef:l.orderRef,booking:l.booking,bookedAt:l.bookedAt,trackingRef:c.trackingRef};
+          source={...inspectMemoryCarrierReceipt(c.receipt,expected,now),collection:hash([session.workspaceId,c.subject,c.provider,c.account])};
+          if(!source.scopeValid||!(source.status==='verified'||['booking_cancelled','booking_refunded'].includes(source.reason)))
+            fail('MEMORY_SOURCE_INVALID');
+        }
+        if(source.provider!==proposal.provider||source.account!==proposal.account||source.collection!==proposal.collection||
+          source.sourceObservedAt<=proposal.sourceObservedAt||source.snapshotDigest===proposal.snapshotDigest||
+          source.expiresAt<=now)fail('MEMORY_RECONCILIATION_CONFLICT');
+        const inspected=inspectSyntheticMemoryReconciliationReceipt(input.resolution,{workspaceId:session.workspaceId,
+          domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
+          proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,
+          coverage:proposal.resolutionCoverage});
+        if(inspected.status!=='verified')fail('MEMORY_RECONCILIATION_CONFLICT');
+        const value={proposalId,proposalVersion:version,domain:proposal.domain,collection:proposal.collection,
+          sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,coverageDigest:inspected.coverageDigest};
+        const existing=j.entries.find(row=>row.kind==='reconciliation_resolution'&&row.value.proposalId===proposalId);
+        if(existing){
+          if(hash(existing.value)===hash(value)&&existing.sourceRef==='synthetic-reconciliation:'+inspected.reference)return false;
+          fail('MEMORY_RECONCILIATION_CONFLICT');
+        }
+        const id='reconciliation_resolution_'+hash([session.workspaceId,proposalId,version,source.sourceObservedAt,source.snapshotDigest]);
+        j.entries.push(validate({id,workspaceId:session.workspaceId,kind:'reconciliation_resolution',subject:proposalId,
+          observedAt:now,receivedAt:now,expiresAt:null,supersedes:null,certainty:'verified',
+          sourceRef:'synthetic-reconciliation:'+inspected.reference,sourceKind:'local_synthetic_reconciliation',value,
+          audit:auditFor(session,'apply_reconciliation',proposalId,version)},session.workspaceId,now));
         return true;
       });
     },
