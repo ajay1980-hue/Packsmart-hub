@@ -7,12 +7,14 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
+import {createImprovementQueue} from '../lib/improvement-queue.mjs';
 import {createSessionToken} from '../lib/security.mjs';
 import {memoryFixtures,retainedOrder} from './business-memory-fixtures.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'runvara-improvements-'));
 const file=path.join(dir,'state.json'), secret=randomBytes(32).toString('hex');
 const store=createStore({NODE_ENV:'test',SAAS_STATE_FILE:file});
+createImprovementQueue({store});
 const tenants=['fixture-packsmart','fixture-second'], tokens=[], violations=[];
 const event=(status,n)=>({status,at:new Date(Date.UTC(2026,11,1,12,n)).toISOString()});
 let child,browser,base;
@@ -49,6 +51,9 @@ try{
     await store.save(id,s);
     tokens.push(createSessionToken({workspaceId:id,userId:s.users[0].id,email:s.users[0].email,role:'owner',sessionVersion:1},secret));
   }
+  const committed = await store.readAll();
+  assert.equal(committed[tenants[0]].improvementFindings.length,1);
+  assert.deepEqual(committed[tenants[1]].improvementFindings,[]);
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true,args:['--no-sandbox']});
   await start();
   const primary=await open(0), other=await open(1);

@@ -111,3 +111,30 @@ test('revocation during an optimistic write aborts the owner decision', async t 
   await assert.rejects(queue.decide(session,'review',select(item)), refuses(403));
   assert.equal((await store.get(session.workspaceId)).improvementReviewAudit, undefined);
 });
+
+test('dispatch save materialises a brief before review and recovers after interrupted commit and replay', async t => {
+  const {store, session, second, env} = await setup(t);
+  const id = session.workspaceId;
+  const state = await store.get(id);
+  state.workRecords = [];
+  await store.save(id, state);
+  state.workRecords = dispatchFixture(id).workRecords;
+  await assert.rejects(store.save(id,state,{beforeCommit(snapshot) {
+    if (snapshot.improvementFindings?.length) throw new Error('simulated stop');
+  }}), /simulated stop/);
+  const restarted = createStore(env);
+  const queue = createImprovementQueue({store:restarted});
+  const recovered = await restarted.get(id);
+  assert.deepEqual(recovered.improvementFindings, []);
+  assert.deepEqual(recovered.workRecords, []);
+  recovered.workRecords = state.workRecords;
+  await restarted.save(id,recovered);
+  const saved = await restarted.get(id);
+  assert.equal(saved.improvementFindings.length,1);
+  assert.equal(saved.improvementFindings[0].evidence.count,2);
+  saved.workRecords[0].history.push({...saved.workRecords[0].history[0]});
+  await restarted.save(id,saved);
+  assert.deepEqual((await restarted.get(id)).improvementFindings,saved.improvementFindings);
+  assert.equal((await first(queue,session)).brief,saved.improvementFindings[0].brief);
+  assert.equal((await restarted.get(second.workspaceId)).improvementFindings,undefined);
+});

@@ -24,3 +24,12 @@ production dispatch history coverage remain unverified.
 Updates match prior rows within the workspace. Conflicting duplicate timestamps,
 out-of-order observations and explicit non-dispatch sources in the active window
 suppress the finding. Exact duplicate deliveries do not add cycles.
+
+In the event-driven local rehearsal, the FileStore transaction derives the
+evidence and brief when work history changes and commits both alongside the
+history. Invalidations of existing decisions are recorded in the same commit.
+Older snapshots use read-time detection until their next rehearsal save.
+A failed pre-commit save leaves the previous snapshot intact. The synthetic
+recovery test reopens the store, replays the source and verifies one finding.
+The signed-in browser fixture checks both persisted queues before opening a
+browser. Roll back this stage by reverting its commit and restarting locally.

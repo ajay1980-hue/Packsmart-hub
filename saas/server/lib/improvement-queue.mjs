@@ -62,12 +62,22 @@ function readJournal(state, workspaceId) {
   return {events: journal.events, last};
 }
 
-function project(state, workspaceId, last) {
+function collectFindings(state, workspaceId) {
   const items = [];
   for (const finding of detectReopens(state, workspaceId)) {
     const evidence = buildEvidence(finding, workspaceId);
     if (!evidence) continue;
     const brief = buildBrief(evidence);
+    items.push({evidence, brief});
+  }
+  return items;
+}
+
+function project(state, workspaceId, last) {
+  const items = [];
+  // Existing rehearsal snapshots are readable before their next local commit.
+  const findings = state.improvementFindings ?? collectFindings(state, workspaceId);
+  for (const {evidence, brief} of findings) {
     const id = evidence.findingId;
     const prior = last.get(id);
     const briefDigest = hash(brief);
@@ -84,6 +94,30 @@ function project(state, workspaceId, last) {
 
 export function createImprovementQueue({store} = {}) {
   if (!isLocalFileStore(store)) fail('IMPROVEMENT_LOCAL_ONLY', 403);
+
+  store.prepareImprovementSnapshot = (state, prior) => {
+    const workspaceId = state.workspace.id;
+    // Run in the existing revision-checked file transaction. Ignore derived
+    // rows supplied by callers and publish history and findings in one rename.
+    const sameHistory = prior?.improvementFindings && evidenceInWorkspace(prior, workspaceId) &&
+      evidenceInWorkspace(state, workspaceId) && evidenceInWorkspace(prior.workspace, workspaceId) &&
+      evidenceInWorkspace(state.workspace, workspaceId) &&
+      JSON.stringify(prior.workRecords) === JSON.stringify(state.workRecords);
+    state.improvementFindings = sameHistory ? prior.improvementFindings : collectFindings(state, workspaceId);
+    if (!sameHistory && state.improvementReviewAudit) {
+      const {events, last} = readJournal(state, workspaceId);
+      const current = new Map(project(state, workspaceId, last).map(item => [item.id, item.version]));
+      const invalid = [...last.values()].filter(event => event.action !== 'invalidated' && current.get(event.id) !== event.version);
+      if (invalid.length) {
+        const journal = {schema, events:events.concat(invalid.map(({approvedBrief, ...event}) => ({
+          ...event, action:'invalidated', actorUserId:'system', sessionVersion:0, at:Date.now()
+        })))};
+        if (journal.events.length > maxEvents || Buffer.byteLength(JSON.stringify(journal)) > 2 * 1024 * 1024)
+          fail('IMPROVEMENT_AUDIT_FULL',409);
+        state.improvementReviewAudit = journal;
+      }
+    }
+  };
 
   async function run(identity, action, request) {
     if (!identifier(identity?.workspaceId) || !identifier(identity.userId) ||

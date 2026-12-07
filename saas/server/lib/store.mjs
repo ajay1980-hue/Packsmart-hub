@@ -537,6 +537,8 @@ class FileStore {
         if (observer === undefined) delete upgraded.integrationStatus.meta.containerObserver;
         else upgraded.integrationStatus.meta.containerObserver = structuredClone(observer);
       }
+      if (this.prepareImprovementSnapshot) this.prepareImprovementSnapshot(upgraded, existing);
+      else delete upgraded.improvementFindings;
       all[workspaceId] = upgraded;
       assertCurrent(upgraded);
       await writeLocalFile(this, all, () => assertCurrent(upgraded));
