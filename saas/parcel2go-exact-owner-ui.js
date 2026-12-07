@@ -37,6 +37,10 @@
    if(v.status!=='input_required'){
     if(!/^approval_[a-f0-9-]{36}$/.test(v.approvalId??'')||!digest(v.operationHash)||v.revision!==1||v.inputSource!=='owner_entered'||v.permission!=='one_quote_only'||v.maxTokenRequests!==1||v.maxQuoteRequests!==1||v.maxSpendMinor!==0||v.currency!=='GBP'||v.bookingAllowed!==false||v.labelsAllowed!==false||v.collectionsAllowed!==false||v.operationalExecution!==false||v.separateExecutionConfirmationRequired!==true||!['not_started','reconcile_no_replay'].includes(v.executionStatus)||typeof v.canExecute!=='boolean')fail();
     for(const k of ['recipient','collection','delivery','parcel','estimateProvenance'])if(typeof v.reviewSummary?.[k]!=='string'||!v.reviewSummary[k].trim()||v.reviewSummary[k].length>1000)fail();
+    const receipt=v.executionReceipt;
+    if(receipt?.schema!=='runvara-saved-quote-receipt/v1'||!['not_recorded','unconfirmed','reserved_unconfirmed','completed_saved'].includes(receipt.status)||receipt.replayAllowed!==false||receipt.pricesRetained!==false||receipt.bookingConfirmed!==false||receipt.handoverConfirmed!==false)fail();
+    if(receipt.status==='not_recorded'?(v.executionStatus!=='not_started'):(v.executionStatus!=='reconcile_no_replay'||v.canExecute!==false))fail();
+    if(receipt.status==='completed_saved'&&(v.status!=='approved'||!Number.isSafeInteger(receipt.quoteCount)||receipt.quoteCount<0||receipt.quoteCount>50||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt))||new Date(receipt.completedAt).toISOString()!==receipt.completedAt))fail();
    }
    return structuredClone(v);
   }
@@ -86,6 +90,13 @@
     };status('Enter your parcel details.');
    }else{
     summary(v);
+    if(v.executionReceipt.status==='completed_saved'){
+     el(root,'h2','Saved comparison receipt');
+     el(root,'p','Runvara saved completion of this comparison at '+v.executionReceipt.completedAt+' with '+v.executionReceipt.quoteCount+' returned service comparisons. Prices were not retained and cannot be reconstructed from this receipt.');
+     el(root,'p','This receipt does not confirm a booking, label purchase or carrier handover.');
+     status('Comparison completion is saved; do not repeat this request.');return;
+    }
+    if(v.executionReceipt.status==='reserved_unconfirmed'){status('Runvara reserved this quote attempt, but has no confirmed completion receipt. The provider outcome remains unknown; reconcile it and do not repeat this request.');return;}
     if(v.executionStatus==='reconcile_no_replay'||marker('execute')){status('A quote attempt is recorded or unconfirmed. Reconcile the saved outcome; do not repeat it.');return;}
     if(v.status==='rejected'){status('Review rejected. No quote can be requested from this review.');return;}
     if(v.status==='pending'){

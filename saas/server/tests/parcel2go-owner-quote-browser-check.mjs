@@ -18,7 +18,7 @@ const ORIGIN='https://synthetic-owner-browser.example.test';
 const artifacts=process.argv[2]??'/tmp/parcel2go-owner-browser';await mkdir(artifacts,{recursive:true});
 const summaries=[],originalConnect=net.Socket.prototype.connect;let browser;
 try{
- browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-background-networking']});
+ browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH??'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-background-networking']});
  for(const scenario of ['comparison','lost_quote']){
   let server,context,page,port=0;
   assert.equal(net.Socket.prototype.connect,originalConnect,'Network guard restored between scenarios');
@@ -80,17 +80,20 @@ try{
    // Only this synthetic test clears markers: prove retained server evidence,
    // independently of browser markers, prevents replay after a fresh page load.
    await page.evaluate(()=>sessionStorage.clear());
-   await page.reload();await page.getByText('A quote attempt is recorded or unconfirmed. Reconcile the saved outcome; do not repeat it.',{exact:true}).waitFor();
+   const recoveredStatus=scenario==='comparison'?'Comparison completion is saved; do not repeat this request.':'Runvara reserved this quote attempt, but has no confirmed completion receipt. The provider outcome remains unknown; reconcile it and do not repeat this request.';
+   await page.reload();await page.getByText(recoveredStatus,{exact:true}).waitFor();
+   assert.doesNotMatch(await page.locator('main').innerText(),/12\.66/);
+   if(scenario==='comparison')assert.match(await page.locator('main').innerText(),/Prices were not retained/);
    assert.equal(await page.getByRole('button').count(),0);assert.equal(provider.length,2);
    // Actual drain closes the mounted surface; restart disabled retains history.
    const durable=structuredClone(f.fake.states.get(workspaceId));await stop();await start(false);
    assert.equal((await page.goto(ORIGIN+pagePath)).status(),503);assert.deepEqual(f.fake.states.get(workspaceId),durable);
    await stop();await start(true);
-   await page.goto(ORIGIN+pagePath);await page.getByText('A quote attempt is recorded or unconfirmed. Reconcile the saved outcome; do not repeat it.',{exact:true}).waitFor();
+   await page.goto(ORIGIN+pagePath);await page.getByText(recoveredStatus,{exact:true}).waitFor();
    assert.equal(await page.getByRole('button').count(),0);assert.equal(provider.length,2);
    assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
    summaries.push({scenario,browser:browser.version(),realNodeServer:true,productionMount:true,actualSessionEndpoint:true,providerTransport:'intercepted native HTTPS',realProviderRequests:0,
-    posts:posts.length,tokenQuotePair:provider.length===2,durableStatus:receipt.status,reloadBlocked:true,emptyBrowserMarkers:true,rollbackRetainedHistory:true,remountBlockedReplay:true,
+    posts:posts.length,tokenQuotePair:provider.length===2,durableStatus:receipt.status,savedReceiptRecovered:true,reloadBlocked:true,emptyBrowserMarkers:true,rollbackRetainedHistory:true,remountBlockedReplay:true,
     defaultDisabledStatus:503,browserErrors:errors.length,externalBrowserRequests:outside.length});
   }catch(error){await page?.screenshot({path:artifacts+'/'+scenario+'-failure.png',fullPage:true}).catch(()=>{});throw error;}
   finally{await context?.close();await stop();mock.restoreAll();}

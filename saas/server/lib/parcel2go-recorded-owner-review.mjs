@@ -9,6 +9,7 @@ import {createExactQuoteApproval,readExactQuoteApproval,decideExactQuoteApproval
 import {parcel2GoCanonicalHash as hash,parcel2GoCanonicalJson as json} from './parcel2go-live-canonical.mjs';
 import {metaStrictJson} from './meta-publication-bounded.mjs';
 import {addAudit} from './events.mjs';
+import {projectParcel2GoQuoteReceipt} from './parcel2go-quote-receipt.mjs';
 import {isDeepStrictEqual as same} from 'node:util';
 import {createParcel2GoAuthoritativeEvidenceReader,PARCEL2GO_EVIDENCE_SOURCE_REQUIRED,PARCEL2GO_EVIDENCE_DEPENDENCIES} from './parcel2go-authoritative-evidence-reader.mjs';
 
@@ -55,7 +56,9 @@ export function createParcel2GoRecordedOwnerReview(options={}){
    evidenceNotice:'Enter the complete packed parcel, including all outer packaging. Measurements, estimates, VAT status and GBP currency are owner declarations; comparison only.',
    sourceVerified:false,accountEntitlementVerified:false,providerCallsAllowed:false,liveReady:false};
   const op=prepared.intent.approval.payload.operation;
-  const attempted=ownerInput&&(attempts.has('execute')||(auth.state.parcel2goLiveQuoteRuns??[]).some(r=>r.requestId===requestId||row&&r.exactApproval?.approvalId===row.id));
+  const executionReceipt=ownerInput?projectParcel2GoQuoteReceipt({state:auth.state,approval:row,requestId,
+   trustedBinding:admission.trustedBinding,now:now(),attempted:attempts.has('execute')}):null;
+  const attempted=ownerInput&&executionReceipt.status!=='not_recorded';
   return {schema:ownerInput?'runvara-owner-input-quote-review/v1':'runvara-recorded-quote-review/v1',requestId,...(!ownerInput?{evidenceHash:expectedEvidenceHash}:{}),
    status:row?.status??'not_prepared',approvalId:row?.id??null,revision:row?.revision??1,operationHash:prepared.intent.approval.payload.operationHash,
    accountAlias:op.accountId,reviewSummary:op.reviewSummary,packing:prepared.packing,termsReference:op.termsReference,accountEvidenceReference:op.accountEvidenceReference,
@@ -63,7 +66,7 @@ export function createParcel2GoRecordedOwnerReview(options={}){
    evidenceNotice:ownerInput?'Owner-entered values only; not independently verified. Comparison only, not a booking or guaranteed dispatch price.':'Recorded claims only; source and API eligibility are not independently verified.',
    sourceVerified:false,accountEntitlementVerified:false,providerCallsAllowed:false,operationalExecution:false,liveReady:false,
    durableDecision:row?.status==='approved'||row?.status==='rejected',permission:op.permission,executionStatus:ownerInput?(attempted?'reconcile_no_replay':'not_started'):'not_connected',
-   ...(ownerInput?{inputSource:'owner_entered',separateExecutionConfirmationRequired:true,canExecute:row?.status==='approved'&&!attempted}:{}),
+   ...(ownerInput?{inputSource:'owner_entered',separateExecutionConfirmationRequired:true,canExecute:row?.status==='approved'&&!attempted,executionReceipt}:{}),
    maxTokenRequests:1,maxQuoteRequests:1,maxSpendMinor:0,currency:'GBP',bookingAllowed:false,labelsAllowed:false,collectionsAllowed:false};
  };
  async function handle(req){

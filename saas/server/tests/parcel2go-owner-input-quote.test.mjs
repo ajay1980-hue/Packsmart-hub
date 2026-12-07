@@ -205,3 +205,44 @@ test('an existing approval does not make a null declaration valid',async t=>{
  const c=await setup(t);assert.equal((await c.send(c.prepare())).status,200);
  assert.equal((await c.send({...c.prepare(),declaration:null})).status,409);assert.equal(writes(c).length,1);assert.equal(c.network.length,0);
 });
+
+test('fresh owner review recovers a committed comparison receipt after a lost completion acknowledgement without replay',async t=>{
+ const c=await setup(t),dto=await c.approve(),save=c.f.store.save.bind(c.f.store);let count=0;
+ c.f.store.save=async(...args)=>{const out=await save(...args);if(++count===2)throw Error('Synthetic lost completion acknowledgement');return out;};
+ assert.equal((await c.send(c.execute(dto))).status,409);
+ const before=structuredClone(stored(c)),calls=c.network.length,saves=writes(c).length;
+ const reload=await c.send(undefined,{review:c.make()});assert.equal(reload.status,200);
+ assert.deepEqual(reload.body.executionReceipt,{schema:'runvara-saved-quote-receipt/v1',status:'completed_saved',replayAllowed:false,
+  pricesRetained:false,bookingConfirmed:false,handoverConfirmed:false,completedAt:receipt(c).completedAt,quoteCount:1});
+ assert.equal(reload.body.canExecute,false);assert.equal(reload.body.executionStatus,'reconcile_no_replay');
+ assert.equal(reload.body.quote,undefined);assert.equal(JSON.stringify(reload.body).includes('12.66'),false);redacted(reload.body);
+ assert.deepEqual(stored(c),before);assert.equal(c.network.length,calls);assert.equal(writes(c).length,saves);
+ assert.equal((await c.send(c.execute(dto),{review:c.make()})).status,409);
+ assert.equal(c.network.length,calls);assert.equal(writes(c).length,saves);
+});
+
+test('reserved receipt stays unresolved after reload and cannot assert a provider request or handover',async t=>{
+ const c=await setup(t),dto=await c.approve(),save=c.f.store.save.bind(c.f.store);
+ c.f.store.save=async(...args)=>{await save(...args);throw Error('Synthetic lost reservation acknowledgement');};
+ assert.equal((await c.send(c.execute(dto))).status,409);assert.equal(c.network.length,0);
+ const reload=await c.send(undefined,{review:c.make()});assert.equal(reload.status,200);
+ assert.equal(reload.body.executionReceipt.status,'reserved_unconfirmed');assert.equal(reload.body.canExecute,false);
+ assert.equal(reload.body.executionReceipt.handoverConfirmed,false);assert.equal(c.network.length,0);
+});
+
+for(const bad of ['account','connection','workspace','decision','operation','fingerprint','time','quote_count','projection','duplicate','unknown_field']){
+ test(`saved comparison ${bad} mismatch is unresolved and never re-enables execution`,async t=>{
+  const c=await setup(t),dto=await c.approve();assert.equal((await c.send(c.execute(dto))).status,200);
+  const row=receipt(c);
+  if(bad==='account')row.accountId='another-account';if(bad==='connection')row.connectionId='another-connection';
+  if(bad==='workspace')row.workspaceId='other-workspace';if(bad==='decision')row.exactApproval.decisionHash='a'.repeat(64);
+  if(bad==='operation')row.exactApproval.operationHash='b'.repeat(64);if(bad==='fingerprint')row.fingerprint='c'.repeat(64);
+  if(bad==='time')row.completedAt=new Date(c.f.getTime()+1).toISOString();if(bad==='quote_count')row.quoteCount=51;
+  if(bad==='projection')row.projectionHash='invalid';if(bad==='duplicate')stored(c).parcel2goLiveQuoteRuns.push(structuredClone(row));
+  if(bad==='unknown_field')row.customerEmail='must-not-be-disclosed@example.test';
+  const calls=c.network.length,saves=writes(c).length,reload=await c.send(undefined,{review:c.make()});
+  assert.equal(reload.status,200);assert.equal(reload.body.executionReceipt.status,'unconfirmed');assert.equal(reload.body.canExecute,false);
+  assert.equal(reload.body.executionReceipt.quoteCount,undefined);assert.equal(JSON.stringify(reload.body).includes('must-not-be-disclosed'),false);
+  assert.equal(c.network.length,calls);assert.equal(writes(c).length,saves);
+ });
+}

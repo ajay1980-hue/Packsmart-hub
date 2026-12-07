@@ -62,6 +62,39 @@ There is no need to invent a supplier-measurement source, entitlement database o
 
 ## Rollback and uncertain outcomes
 
+### Saved receipt recovery — 7 December 2026
+
+The existing active owner review now distinguishes an exact saved completion
+receipt from a reserved attempt with an unknown outcome. This addresses a lost
+browser response or completion-save acknowledgement: reloading can report the
+completion already retained in primary state without transmitting the request
+again. The projection is read-only and binds the receipt to the current reviewed
+request, approval and decision hashes, workspace, account, connection, input/session
+fingerprint, terms and expiry. Malformed, conflicting, duplicate or oversized
+receipt collections remain unconfirmed and cannot enable execution.
+
+The saved view reports the recorded completion time and number of returned service
+comparisons. It explicitly says prices were not retained; it cannot reconstruct
+them from a projection hash. A quote receipt never establishes a booking, label
+purchase, payment or carrier handover. A reservation is not proof that the provider
+was contacted. No retry control, new route, activation flag, storage write or
+provider call was added to the recovery read.
+
+This is recovery within the original finite active review and the same valid owner
+session. It does not extend the approval deadline or provide post-expiry/account-
+reauthentication reconciliation. Those remain separate work. Live provider
+acceptance and deployment remain unverified.
+
+Local Node 22 verification: **1,254 Parcel2Go tests passed, zero failed/skipped**,
+including 15 new lost-acknowledgement, receipt-corruption and UI regressions. The
+retained Chromium/actual-Node-server check passed both completed and lost-response
+scenarios, including cleared browser markers, server drain/restart, disabled
+remount, and unchanged durable state. It recorded zero real provider requests,
+zero external browser requests and zero browser errors. Browser replay protection
+and truthful receipt text were checked together. The harness now accepts
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` for an existing local Chromium installation;
+its default remains `/usr/bin/chromium`.
+
 Set the activation flag to `disabled/v1` for the next process and drain/restart the current server; changing environment values alone does not alter the running mount. Drain closes the active surface before waiting for outstanding work. Retain the saved approval, credential receipt, quote reservation/completion and audit history. Rolling back code must not restore old workspace JSON, delete a reservation, clear retry markers, generate a fresh UUID or widen an allowance to make an attempt runnable again. It cannot recall a token/quote request already transmitted.
 
 The active-window GET is not a post-expiry reconciliation service. A `reserved` row, lost persistence acknowledgement or missing response needs read-only reconciliation of the exact request and approval with existing primary state/audit. If no row can yet be observed after a transmitted write, absence is not proof of non-commit. A restarted host must not automatically repeat that operation. A completed projection hash confirms what was saved, not a reusable price guarantee; raw returned prices are not retained by this flow.

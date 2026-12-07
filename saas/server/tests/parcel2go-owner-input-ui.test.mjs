@@ -67,6 +67,26 @@ test('lost provider response shows uncertainty and cannot be retried after reloa
  const next=await c.boot({storage:markers(ui),surface:c.make()});await flush(()=>next.root.textContent.includes('do not repeat'));assert.equal(next.root.querySelector('button'),null);assert.equal(c.network.length,2);
 });
 
+test('reload shows a saved completed receipt after a lost browser response without recreating prices or execution controls',async t=>{
+ const c=await surfaceFixture(t),ui=await c.boot();await c.approve(ui);
+ c.transform=async(path,opts,response)=>{if(path===c.api&&opts.method==='POST'&&JSON.parse(opts.body).action==='execute')throw Error('Synthetic lost browser response');return response;};
+ c.check(ui,'sendConfirmed');c.click(ui,'Request one quote comparison');await flush(()=>ui.root.textContent.includes('unconfirmed'));
+ c.transform=null;const next=await c.boot({storage:markers(ui),surface:c.make()});
+ await flush(()=>next.root.textContent.includes('Comparison completion is saved'));
+ assert.match(next.root.textContent,/1 returned service comparisons/);assert.match(next.root.textContent,/Prices were not retained/);
+ assert.match(next.root.textContent,/does not confirm a booking, label purchase or carrier handover/);
+ assert.doesNotMatch(next.root.textContent,/12\.66/);assert.equal(next.root.querySelector('button'),null);
+ assert.equal(posts(c).length,3);assert.equal(c.network.length,2);
+});
+
+test('a saved-receipt claim cannot restore permission to execute',async t=>{
+ const c=await surfaceFixture(t),ui=await c.boot();await c.approve(ui);
+ c.check(ui,'sendConfirmed');c.click(ui,'Request one quote comparison');await flush(()=>ui.root.textContent.includes('Comparison received'));
+ c.transform=async(path,opts,response)=>{if(path===c.api&&opts.method==='GET'){const v=await response.json();v.canExecute=true;return Response.json(v);}return response;};
+ const next=await c.boot({surface:c.make()});await flush(()=>next.root.textContent.includes('Review unavailable'));
+ assert.equal(next.root.querySelector('button'),null);assert.equal(c.network.length,2);
+});
+
 test('a response claiming verification cannot be presented as a successful comparison',async t=>{
  const c=await surfaceFixture(t),ui=await c.boot();await c.approve(ui);
  c.transform=async(path,opts,response)=>{if(path===c.api&&opts.method==='POST'&&JSON.parse(opts.body).action==='execute'){const v=await response.json();v.sourceVerified=true;return Response.json(v);}return response;};
