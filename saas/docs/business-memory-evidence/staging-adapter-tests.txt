@@ -1,0 +1,35 @@
+Runvara business-memory protected-staging adapter verification
+Date: 7 December 2026 (Europe/London, GMT)
+
+Focused combined command:
+  node --test --test-reporter=tap tests/business-memory*.test.mjs tests/local-file-replacement.test.mjs
+
+Result:
+  tests: 218
+  passed: 218
+  failed: 0
+  cancelled: 0
+  skipped: 0
+  todo: 0
+  exit: 0
+
+Independent narrow selection:
+  tests: 85
+  passed: 85
+  failed: 0
+  skipped: 0
+  exit: 0
+
+The narrow selection covered the original staging issuer, reconciliation core/UI,
+new adapter/service/adversarial/UI suites, and FileStore replacement guards.
+
+Complete server regression:
+  command: node --test --test-reporter=dot tests/*.test.mjs
+  result: completed successfully on the same final working tree
+  exit: 0
+
+Important cases include two-tenant isolation, restart reconstruction, distinct
+reader authorities, copied/reissued capability rejection, secret and write-access
+rejection, exact service/release/source binding, concurrent duplication, revoked
+owner/session, expiry before save, expiry during delayed persistence, and the
+first atomic rename guard.

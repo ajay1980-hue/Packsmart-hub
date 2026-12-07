@@ -1,0 +1,17 @@
+Runvara business-memory protected-staging adapter static boundary
+Date: 7 December 2026 (Europe/London, GMT)
+
+PASS: changed-module syntax checks.
+PASS: git whitespace check (repository CRLF policy respected for store.mjs).
+PASS: adapter contains no built-in network transport, host, credential or environment lookup.
+PASS: staging service is not imported or mounted by server.mjs.
+PASS: no new HTTP route, public control, dependency, database schema or deployment configuration.
+PASS: adapter readers are injected and read-only; request fields are exact and frozen.
+PASS: adapter-issued qualification requires an opaque commit permit.
+PASS: FileStore invokes the guard after temporary-file I/O immediately before every rename.
+PASS: UI renders only qualification kind and abbreviated release, with explicit non-production wording.
+
+LIMIT: fixture readers prove the composition contract, not authenticated hosted staging.
+LIMIT: configured reader independence is a trusted composition assertion, not external organizational proof.
+LIMIT: in-process callbacks must cooperate with AbortSignal cancellation.
+LIMIT: bound or rate-limit the process-lifetime adapter reference registry before a reachable long-running service.

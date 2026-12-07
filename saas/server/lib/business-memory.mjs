@@ -10,6 +10,7 @@ import {inspectSyntheticPaymentReceipts,MEMORY_PAYMENT_SOURCE_TTL_MS} from './bu
 import {inspectMemoryCarrierReceipt} from './business-memory-carrier-source.mjs';
 import {inspectSyntheticMemoryReconciliationReceipt} from './business-memory-reconciliation-source.mjs';
 import {inspectSyntheticProtectedStagingQualification} from './business-memory-reconciliation-staging.mjs';
+import {isAdapterIssuedStagingQualification,assertProtectedStagingCommitPermit} from './business-memory-reconciliation-staging-adapter.mjs';
 
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=8.64e15;
@@ -391,7 +392,7 @@ export function projectBusinessMemory(state,now){
 
 export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEnabled}={}){
   if(!isLocalFileStore(store)||env?.NODE_ENV!=='test'||env.SUPABASE_URL||env.SUPABASE_SERVICE_ROLE_KEY||schedulerEnabled!==false||agentOpsEnabled!==false) fail('MEMORY_LOCAL_ONLY');
-  async function change(session,fn){
+  async function change(session,fn,beforeCommit){
     if(!session||!key(session.workspaceId)||!key(session.userId))fail('MEMORY_SCOPE_DENIED');
     for(let attempt=0;attempt<4;attempt++){
       const state=await store.get(session.workspaceId);owner(state,session);
@@ -399,7 +400,7 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
       if(value===false)return false;
       if(j.entries.length>2000||Buffer.byteLength(JSON.stringify(j))>1024*1024)fail('MEMORY_CAPACITY');
       state.businessMemory=j;
-      try{await store.save(session.workspaceId,state);return value;}
+      try{await store.save(session.workspaceId,state,beforeCommit?{beforeCommit}:undefined);return value;}
       catch(e){if(e.code!=='STATE_CONFLICT'||attempt===3)throw e;}
     }
   }
@@ -602,11 +603,27 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
     // alter payment or handover facts; the exact named source snapshot must be
     // captured separately before the reconciliation becomes effective.
     async recordSyntheticReconciliation(session,input,now){
-      if(!exact(input,['proposalId','version','resolution','qualification','source'])||!key(input.proposalId)||!digest(input.version)||
+      const guarded=input&&Object.hasOwn(input,'commitPermit');
+      if(!exact(input,['proposalId','version','resolution','qualification','source',...(guarded?['commitPermit']:[])])||!key(input.proposalId)||!digest(input.version)||
         !input.resolution||typeof input.resolution!=='object'||!input.qualification||typeof input.qualification!=='object'||
         !input.source||typeof input.source!=='object'||Array.isArray(input.source)||
         !time(now)||now>=253402300799999)fail('MEMORY_RECORD_INVALID');
+      input=Object.freeze({...input,source:Object.freeze({...input.source,
+        ...(input.source.carrier?{carrier:Object.freeze({...input.source.carrier})}:{})})});
+      if(isAdapterIssuedStagingQualification(input.qualification)&&!guarded)fail('MEMORY_STAGING_COMMIT_DENIED');
       const {proposalId,version}=input;
+      let commitBasis=null;
+      const beforeCommit=guarded?snapshot=>{
+        if(!commitBasis)fail('MEMORY_STAGING_COMMIT_DENIED');
+        assertProtectedStagingCommitPermit(input.commitPermit,{qualification:input.qualification,scope:commitBasis.scope},trustedNow=>{
+          owner(snapshot,session);
+          const current=projectBusinessMemory(snapshot,trustedNow).reconciliation.items.find(item=>item.id===proposalId&&item.version===version);
+          const candidate=reconciliationCandidates(journal(snapshot).entries,session.workspaceId,trustedNow)
+            .find(item=>item.sourceId===commitBasis.sourceId&&item.version===commitBasis.sourceVersion);
+          if(!current||!candidate||!['reviewed','resolving','resolved'].includes(current.status)||commitBasis.sourceExpiresAt<=trustedNow)
+            fail('MEMORY_RECONCILIATION_CONFLICT');
+        });
+      }:undefined;
       return change(session,(j,state)=>{
         const view=projectBusinessMemory(state,now),proposal=view.reconciliation.items.find(item=>item.id===proposalId&&item.version===version);
         if(!proposal||!['reviewed','resolving','resolved'].includes(proposal.status)||!proposal.resolutionEligible)
@@ -634,10 +651,15 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
         if(source.provider!==proposal.provider||source.account!==proposal.account||source.collection!==proposal.collection||
           source.sourceObservedAt<=proposal.sourceObservedAt||source.snapshotDigest===proposal.snapshotDigest||
           source.expiresAt<=now)fail('MEMORY_RECONCILIATION_CONFLICT');
-        const qualified=inspectSyntheticProtectedStagingQualification(input.qualification,{workspaceId:session.workspaceId,
+        const qualificationScope={workspaceId:session.workspaceId,
           domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
-          proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest},now);
+          proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest};
+        const qualified=inspectSyntheticProtectedStagingQualification(input.qualification,qualificationScope,now);
         if(qualified.status!=='verified')fail('MEMORY_RECONCILIATION_CONFLICT');
+        if(guarded){
+          commitBasis={scope:qualificationScope,sourceId:proposal.sourceId,sourceVersion:proposal.sourceVersion,sourceExpiresAt:source.expiresAt};
+          beforeCommit(state);
+        }
         const inspected=inspectSyntheticMemoryReconciliationReceipt(input.resolution,{workspaceId:session.workspaceId,
           domain:proposal.domain,provider:proposal.provider,account:proposal.account,collection:proposal.collection,
           proposalId,proposalVersion:version,sourceObservedAt:source.sourceObservedAt,snapshotDigest:source.snapshotDigest,
@@ -657,7 +679,7 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
           sourceRef:'synthetic-reconciliation:'+inspected.reference,sourceKind:'local_synthetic_reconciliation',value,
           audit:auditFor(session,'apply_reconciliation',proposalId,version)},session.workspaceId,now));
         return true;
-      });
+      },beforeCommit);
     },
     async correctRule(session,input,now){
       if(!exact(input,['ruleId','version','value'])||!key(input.ruleId)||!digest(input.version)||

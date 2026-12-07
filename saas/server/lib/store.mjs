@@ -422,11 +422,11 @@ async function writeLocalFile(store, all, beforeRetry) {
   // The caller retains the transaction lock. Retry only the same replacement,
   // never recreate the temp or replay work after an uncertain acknowledgement.
   for (let attempt = 0; attempt < 50; attempt++) {
-    if (attempt > 0) {
-      if (JSON.stringify(all) !== serialized) throw conflict();
-      beforeRetry?.();
-      if (JSON.stringify(all) !== serialized) throw conflict();
-    }
+    // Temp-file I/O can outlive a short-lived permit before the first rename.
+    // Recheck every attempt while the same transaction lock is retained.
+    if (JSON.stringify(all) !== serialized) throw conflict();
+    beforeRetry?.();
+    if (JSON.stringify(all) !== serialized) throw conflict();
     try { await fs.rename(temp, destination); return; }
     catch (error) {
       if (process.platform !== 'win32' || error.code !== 'EPERM' || attempt === 49) throw error;

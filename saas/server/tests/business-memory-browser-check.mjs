@@ -14,8 +14,8 @@ import {memoryFixtures,retainedOrder,paymentReceiptFixtures,carrierReceiptFixtur
 import {issueSyntheticPaymentReceiptBatch,inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
 import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
-import {issueSyntheticProtectedStagingBinding,issueSyntheticProtectedStagingReadback,
- issueSyntheticProtectedStagingQualification} from '../lib/business-memory-reconciliation-staging.mjs';
+import {createProtectedStagingReconciliationAdapter} from '../lib/business-memory-reconciliation-staging-adapter.mjs';
+import {createMemoryStagingReadService} from '../lib/business-memory-staging-service.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
@@ -66,6 +66,35 @@ async function open(index,width=1280,role='owner'){
  await page.goto(base,{waitUntil:'networkidle'});return {ctx,page,card:page.locator('#pulse-business-memory')};
 }
 async function snapshot(page){return page.evaluate(async()=>await(await fetch('/api/bootstrap')).json());}
+async function assertStagingInformation(view,proposalId,qualified){
+ const feed=(await snapshot(view.page)).dashboard.businessMemory;
+ const proposal=feed.reconciliation.items.find(p=>p.id===proposalId);assert.ok(proposal);
+ const item=view.card.locator('[data-memory-reconciliation-id="'+proposalId+'"]');
+ const status=item.locator('[data-memory-staging-qualification]');
+ assert.equal(await status.count(),1,'each proposal shows an informational qualification status');
+ const text=await status.textContent();
+ if(qualified){
+  assert.equal(proposal.resolutionQualification,'synthetic_protected_staging');
+  assert.equal(proposal.resolutionReleaseCommit,'3'.repeat(40));
+  assert.match(text,/Recorded: Protected-staging metadata qualified/);
+  assert.match(text,/release 333333333333/);
+  assert.match(text,/synthetic, read-only evidence; not production authority/);
+ }else{
+  assert.equal(proposal.resolutionQualification,undefined);
+  assert.match(text,/Protected-staging qualification: unverified/);
+  assert.doesNotMatch(text,/333333333333|metadata qualified/);
+ }
+ assert.equal(await status.locator('button,input,select,a').count(),0,'qualification status is informational only');
+ assert.equal(await item.locator('button').count(),0,'resolved or reviewed proposal cannot execute a staging action');
+ assert.equal(feed.reconciliation.productionReady,false);assert.equal(feed.reconciliation.executionAllowed,false);
+ assert.ok(feed.actions.every(action=>action.executionAllowed===false));
+ const serialized=JSON.stringify(feed);
+ assert.doesNotMatch(serialized,/providerObjectId|verifierRef|commitPermit|bindingReader|readbackReader|authorityId|sourceIdentity|config-verifier|source-verifier|synthetic-config-authority|synthetic-source-authority|synthetic-config-source|synthetic-source-reader|packsmart-store-metadata|private-customer|accessToken|clientSecret|passwordHash/);
+ assert.doesNotMatch(await view.card.textContent(),/config-verifier|source-verifier|packsmart-store-metadata|private-customer/);
+ assert.ok(await view.card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'qualification information fits390px');
+ return text;
+}
+
 async function post(page,endpoint,body,{csrf=true}={}){
  return page.evaluate(async({endpoint,body,csrf})=>{
   const b=await(await fetch('/api/bootstrap')).json();
@@ -403,17 +432,33 @@ try{
   snapshotDigest:resolutionSource.snapshotDigest,covered:currentPrimary.resolutionCoverage});
  const stagingCommon={workspaceId:sessions[0].workspaceId,environment:'protected_staging',serviceId:'packsmart-ops-staging',
   releaseCommit:'3'.repeat(40),provider:currentPrimary.provider,account:currentPrimary.account,providerObjectId:'packsmart-store-metadata'};
- const stagingBinding=issueSyntheticProtectedStagingBinding({schema:'business-memory-synthetic-staging-binding/v1',...stagingCommon,
-  accessMode:'read_only',observedAt:resolutionAt-1,expiresAt:resolutionAt+60000,verifierRef:'config-verifier',evidenceDigest:'a'.repeat(64)});
- const stagingReadback=issueSyntheticProtectedStagingReadback({schema:'business-memory-synthetic-staging-readback/v1',...stagingCommon,
-  collection:currentPrimary.collection,sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest,
-  observedAt:resolutionAt,expiresAt:resolutionAt+60000,verifierRef:'source-verifier',evidenceDigest:'b'.repeat(64)});
- const stagingQualification=issueSyntheticProtectedStagingQualification({binding:stagingBinding,readback:stagingReadback,
-  scope:{workspaceId:sessions[0].workspaceId,domain:currentPrimary.domain,provider:currentPrimary.provider,account:currentPrimary.account,
-   collection:currentPrimary.collection,proposalId:currentPrimary.id,proposalVersion:currentPrimary.version,
-   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest},now:resolutionAt});
+ const adapterReads=[];
+ const stagingContext=Object.freeze({environment:stagingCommon.environment,serviceId:stagingCommon.serviceId,releaseCommit:stagingCommon.releaseCommit});
+ const stagingAdapter=createProtectedStagingReconciliationAdapter({clock:()=>resolutionAt,
+  bindingReader:{authorityId:'synthetic-config-authority',sourceIdentity:'synthetic-config-source',verifierRef:'config-verifier',accessMode:'read_only',
+   read:async({context,scope})=>{
+    adapterReads.push('binding');assert.equal(context.serviceId,stagingCommon.serviceId);assert.equal(scope.workspaceId,sessions[0].workspaceId);
+    assert.ok(Object.isFrozen(context)&&Object.isFrozen(scope));
+    return {schema:'business-memory-synthetic-staging-binding/v1',...stagingCommon,
+     accessMode:'read_only',observedAt:resolutionAt-1,expiresAt:resolutionAt+60000,verifierRef:'config-verifier',evidenceDigest:'a'.repeat(64)};
+   }},
+  readbackReader:{authorityId:'synthetic-source-authority',sourceIdentity:'synthetic-source-reader',verifierRef:'source-verifier',accessMode:'read_only',
+   read:async({context,scope})=>{
+    adapterReads.push('readback');assert.equal(context.releaseCommit,stagingCommon.releaseCommit);assert.equal(scope.workspaceId,sessions[0].workspaceId);
+    assert.ok(Object.isFrozen(context)&&Object.isFrozen(scope));
+    return {schema:'business-memory-synthetic-staging-readback/v1',...stagingCommon,
+     collection:currentPrimary.collection,sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest,
+     observedAt:resolutionAt,expiresAt:resolutionAt+60000,verifierRef:'source-verifier',evidenceDigest:'b'.repeat(64)};
+   }}
+ });
+ const stagingService=createMemoryStagingReadService({context:stagingContext,store,adapter:stagingAdapter,clock:()=>resolutionAt});
+ const staged=await stagingService.read(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
+  sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest});
+ assert.deepEqual(adapterReads.sort(),['binding','readback'],'distinct injected read-only readers each run once');
+ assert.ok(staged.qualification);assert.ok(staged.commitPermit);
+ assert.equal(staged.status,'prepared');assert.equal(staged.productionReady,false);assert.equal(staged.externalWrites,false);
  assert.equal(await memory.recordSyntheticReconciliation(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
-  resolution:resolutionReceipt,qualification:stagingQualification,source:{payment:resolutionBatch}},resolutionAt),true);
+  resolution:resolutionReceipt,qualification:staged.qualification,commitPermit:staged.commitPermit,source:{payment:resolutionBatch}},resolutionAt),true);
  let resolutionView=await memory.read(sessions[0],resolutionAt);
  assert.equal(resolutionView.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolving');
  assert.equal(resolutionView.marketing.observedPaid,0,'resolution receipt alone cannot count a sale');
@@ -422,6 +467,13 @@ try{
  assert.equal(resolutionView.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolved');
  assert.equal(resolutionView.marketing.observedPaid,1);assert.equal(resolutionView.marketing.testOrdersExcluded,1);
  assert.ok(resolutionView.actions.every(action=>action.executionAllowed===false));
+ const beforeRestartPrimary=await open(0,390),beforeRestartSecond=await open(1,390);
+ let primaryQualificationText,secondQualificationText;
+ try{
+  await Promise.all([beforeRestartPrimary.card.waitFor({state:'visible'}),beforeRestartSecond.card.waitFor({state:'visible'})]);
+  primaryQualificationText=await assertStagingInformation(beforeRestartPrimary,currentPrimary.id,true);
+  secondQualificationText=await assertStagingInformation(beforeRestartSecond,reviewedSecond.id,false);
+ }finally{await Promise.all([beforeRestartPrimary.ctx.close(),beforeRestartSecond.ctx.close()]);}
  await stop();await start();
  const resolvedCommandCentre=await open(0,390),unresolvedCommandCentre=await open(1,390);
  try{
@@ -431,6 +483,8 @@ try{
   assert.equal(resolved.marketing.observedPaid,1);assert.equal(unresolved.marketing.observedPaid,0);
   assert.equal(resolved.reconciliation.items.find(p=>p.id===currentPrimary.id).status,'resolved');
   assert.equal(unresolved.reconciliation.items.find(p=>p.id===reviewedSecond.id).status,'reviewed');
+  assert.equal(await assertStagingInformation(resolvedCommandCentre,currentPrimary.id,true),primaryQualificationText,'recorded qualification display survives child-process restart');
+  assert.equal(await assertStagingInformation(unresolvedCommandCentre,reviewedSecond.id,false),secondQualificationText,'other workspace remains unverified after restart');
   assert.match(await resolvedCommandCentre.card.textContent(),/Synthetic reconciliation applied; live authority remains unverified/);
   assert.match(await resolvedCommandCentre.card.textContent(),/Protected-staging metadata qualified/);
   assert.match(await resolvedCommandCentre.card.textContent(),/read-only evidence; not production authority/);
@@ -452,7 +506,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; independently dual-attested read-only protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

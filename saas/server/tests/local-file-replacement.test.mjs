@@ -75,3 +75,47 @@ test('retry guard mutation cannot approve data different from the pending bytes'
  try{await assert.rejects(f.store.save('alpha',f.state,{beforeCommit:snapshot=>{if(backoff)snapshot.products.push({id:'guard-product',title:'Changed by retry guard'});}}),{code:process.platform==='win32'?'STATE_CONFLICT':'EPERM'});}finally{fs.rename=original;}
  assert.equal(attempts,1);assert.equal(await fs.readFile(f.file,'utf8'),f.before);
 });
+
+test('a permit expiring during temp-file sync prevents the first rename and preserves both tenants',async t=>{
+ const f=await fixture(t),originalOpen=fs.open,originalRename=fs.rename;
+ let trustedNow=100,completedSync=false,renames=0,guards=0;
+ const expiresAt=101;
+ fs.open=async function(file,...args){
+  const handle=await originalOpen.call(this,file,...args);
+  if(typeof file==='string'&&file.startsWith(f.file+'.')&&file.endsWith('.tmp')){
+   const originalSync=handle.sync.bind(handle);
+   handle.sync=async()=>{await originalSync();completedSync=true;trustedNow=expiresAt;};
+  }
+  return handle;
+ };
+ fs.rename=async function(from,to,...args){if(to===f.file)renames++;return originalRename.call(this,from,to,...args);};
+ try{
+  await assert.rejects(f.store.save('alpha',f.state,{beforeCommit:()=>{
+   guards++;if(trustedNow>=expiresAt)throw Object.assign(new Error('Synthetic permit expired'),{code:'TEST_PERMIT_EXPIRED'});
+  }}),{code:'TEST_PERMIT_EXPIRED'});
+ }finally{fs.open=originalOpen;fs.rename=originalRename;}
+ assert.equal(completedSync,true);assert.ok(guards>=3);assert.equal(renames,0);
+ assert.equal(await fs.readFile(f.file,'utf8'),f.before);
+ await assert.rejects(fs.stat(f.file+'.transaction-lock'),{code:'ENOENT'});
+});
+
+test('first-rename guard mutation cannot diverge committed bytes from the checked state',async t=>{
+ const f=await fixture(t),originalOpen=fs.open,originalRename=fs.rename;let completedSync=false,renames=0;
+ fs.open=async function(file,...args){
+  const handle=await originalOpen.call(this,file,...args);
+  if(typeof file==='string'&&file.startsWith(f.file+'.')&&file.endsWith('.tmp')){
+   const originalSync=handle.sync.bind(handle);
+   handle.sync=async()=>{await originalSync();completedSync=true;};
+  }
+  return handle;
+ };
+ fs.rename=async function(from,to,...args){if(to===f.file)renames++;return originalRename.call(this,from,to,...args);};
+ try{
+  await assert.rejects(f.store.save('alpha',f.state,{beforeCommit:snapshot=>{
+   if(completedSync)snapshot.products.push({id:'late-guard-product',title:'Synthetic mutation'});
+  }}),{code:'STATE_CONFLICT'});
+ }finally{fs.open=originalOpen;fs.rename=originalRename;}
+ assert.equal(completedSync,true);assert.equal(renames,0);
+ assert.equal(await fs.readFile(f.file,'utf8'),f.before);
+ await assert.rejects(fs.stat(f.file+'.transaction-lock'),{code:'ENOENT'});
+});
