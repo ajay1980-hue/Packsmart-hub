@@ -82,6 +82,33 @@ function resolutionRequest(session,proposal,batch,source,result){
   commitPermit:result.commitPermit,source:{payment:batch}};
 }
 
+test('timed-out staging reader receives cancellation and cannot issue a late qualification',async t=>{
+ const {store, session, proposal} = await setup(t);
+ const {source} = nextSource(session);
+ const configured = readers();
+ const started = Promise.withResolvers();
+ const late = Promise.withResolvers();
+ configured.bindingReader.read = (_request, {signal}) => {
+  started.resolve(signal);
+  return late.promise;
+ };
+ const adapter = createProtectedStagingReconciliationAdapter({
+  bindingReader:configured.bindingReader, readbackReader:configured.readbackReader, clock:configured.clock
+ });
+ const service = createMemoryStagingReadService({context, store, adapter, clock:configured.clock});
+ t.mock.timers.enable({apis:['setTimeout']});
+ const attempt = service.read(session, request(proposal, source));
+ const signal = await started.promise;
+ const refused = assert.rejects(attempt, {code:'MEMORY_STAGING_ADAPTER_READ_FAILED'});
+ t.mock.timers.tick(10000);
+ await refused;
+ assert.equal(signal.aborted, true);
+ late.resolve({});
+ await Promise.resolve();
+ assert.equal(configured.calls.length, 0);
+ t.mock.timers.reset();
+});
+
 test('duplicate and concurrent protected reads stay tenant scoped and leave both journals unchanged',async t=>{
  const {store,sessions,proposals}=await setup(t),{service,calls}=compose(store),before=JSON.stringify(await store.readAll());
  const outcomes=await Promise.all(Object.values(sessions).flatMap(session=>{

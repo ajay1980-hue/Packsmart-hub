@@ -6,9 +6,9 @@
 import {createHash} from 'node:crypto';
 import {issueSyntheticProtectedStagingBinding,issueSyntheticProtectedStagingReadback,
   issueSyntheticProtectedStagingQualification,inspectSyntheticProtectedStagingQualification,
-  MEMORY_STAGING_METADATA_TTL_MS} from './business-memory-reconciliation-staging.mjs';
+  requireStagingCommitPermit,requiresStagingCommitPermit,MEMORY_STAGING_METADATA_TTL_MS} from './business-memory-reconciliation-staging.mjs';
 
-const adapters=new WeakSet(),adapterQualifications=new WeakSet(),adapterReferences=new Set(),permits=new WeakMap(),internalErrors=new WeakSet();
+const adapters=new WeakSet(),permits=new WeakMap(),internalErrors=new WeakSet();
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const commit=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
@@ -62,14 +62,7 @@ async function readMetadata(reader,request){
 }
 
 export function isProtectedStagingReconciliationAdapter(value){return value!==null&&typeof value==='object'&&adapters.has(value);}
-export function isAdapterIssuedStagingQualification(value){
-  if(value===null||typeof value!=='object')return false;
-  if(adapterQualifications.has(value))return true;
-  // Reissuing from this adapter's returned binding/readback tokens cannot
-  // downgrade the same qualified basis to the legacy unguarded test path.
-  const reference=Object.getOwnPropertyDescriptor(value,'reference');
-  return reference&&Object.hasOwn(reference,'value')&&adapterReferences.has(reference.value);
-}
+export {requiresStagingCommitPermit as isAdapterIssuedStagingQualification};
 
 export function createProtectedStagingReconciliationAdapter(options){
   try{
@@ -99,13 +92,12 @@ export function createProtectedStagingReconciliationAdapter(options){
         binding.evidenceDigest=sha([bindingReader.authorityId,bindingReader.sourceIdentity,binding.evidenceDigest]);
         readback.evidenceDigest=sha([readbackReader.authorityId,readbackReader.sourceIdentity,readback.evidenceDigest]);
         const bindingToken=issueSyntheticProtectedStagingBinding(binding),readbackToken=issueSyntheticProtectedStagingReadback(readback);
+        requireStagingCommitPermit(bindingToken,readbackToken);
         const qualification=issueSyntheticProtectedStagingQualification({binding:bindingToken,readback:readbackToken,scope:request.scope,now});
         const inspected=inspectSyntheticProtectedStagingQualification(qualification,request.scope,now);
         if(inspected.status!=='verified')fail();
         const commitPermit=Object.freeze({schema:'business-memory-staging-commit-permit/v1'});
         permits.set(commitPermit,{qualification,scope:request.scope,clock,issuedAt:now,expiresAt:inspected.expiresAt});
-        adapterQualifications.add(qualification);
-        adapterReferences.add(qualification.reference);
         const {expiresAt,...inspection}=inspected;
         return Object.freeze({binding:bindingToken,readback:readbackToken,qualification,commitPermit,inspection:Object.freeze(inspection)});
       }catch(e){

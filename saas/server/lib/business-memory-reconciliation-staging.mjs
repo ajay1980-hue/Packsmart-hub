@@ -5,6 +5,18 @@ import {createHash} from 'node:crypto';
 
 export const MEMORY_STAGING_METADATA_TTL_MS=300000;
 const bindings=new WeakMap(),readbacks=new WeakMap(),qualifications=new WeakMap();
+// Track provenance for the lifetime of the tokens, including qualifications
+// reissued from the same adapter observations.
+const guardedObservations = new WeakSet();
+const guardedQualifications = new WeakSet();
+export function requireStagingCommitPermit(binding, readback) {
+  if (!bindings.has(binding) || !readbacks.has(readback)) fail();
+  guardedObservations.add(binding);
+  guardedObservations.add(readback);
+}
+export function requiresStagingCommitPermit(qualification) {
+  return guardedQualifications.has(qualification);
+}
 const key=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(value);
 const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const commit=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
@@ -64,7 +76,11 @@ export function issueSyntheticProtectedStagingQualification(input){
   const basisDigest=hash({binding,readback,scope}),snapshot={...scope,environment:binding.environment,serviceId:binding.serviceId,
     releaseCommit:binding.releaseCommit,providerObjectId:binding.providerObjectId,bindingObservedAt:binding.observedAt,
     readbackObservedAt:readback.observedAt,expiresAt:Math.min(binding.expiresAt,readback.expiresAt),basisDigest};
-  return token('business-memory-synthetic-staging-qualification-receipt/v1',qualifications,snapshot);
+  const receipt = token('business-memory-synthetic-staging-qualification-receipt/v1',qualifications,snapshot);
+  if (guardedObservations.has(input.binding) || guardedObservations.has(input.readback)) {
+    guardedQualifications.add(receipt);
+  }
+  return receipt;
 }
 
 export function inspectSyntheticProtectedStagingQualification(receipt,expected,now){
