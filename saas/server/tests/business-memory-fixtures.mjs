@@ -30,3 +30,23 @@ export function memoryFixtures(w,now){
  return {entry,paid,test,click,promise,label,labelNew,oldScan,scan,threshold,corrected,physical,hold,virtualRule,virtual,staleRule,stale,rule,
    initial:[paid,test,click,promise,label,labelNew,oldScan,threshold,corrected,physical,hold,virtualRule,virtual,staleRule,stale,rule]};
 }
+
+// Bounded normalized receipt fixtures. These are explicitly synthetic contract
+// inputs, not retained-order statuses or evidence of live provider acceptance.
+export function paymentReceiptFixtures(workspaceId,now){
+ const source={kind:'local_synthetic_payment_fixture',workspaceId,provider:'shopify',account:'synthetic-store',observedAt:now};
+ const paid={id:'capture-receipt',workspaceId,provider:'shopify',account:source.account,orderId:'paid-order',transactionId:'payment-one',
+  kind:'capture',status:'succeeded',test:false,amountPence:3439,currency:'GBP',occurredAt:now-20000};
+ const test={...paid,id:'test-capture-receipt',orderId:'test-order',transactionId:'test-transaction',test:true};
+ const refund={...paid,id:'refund-receipt',transactionId:'refund-one',kind:'refund',captureTransactionId:paid.transactionId,occurredAt:now-1000};
+ const batch=(receipts=[paid,test],observedAt=now)=>({schema:'business-memory-synthetic-payment-receipts/v1',workspaceId,
+  source:{...source,observedAt},receipts:structuredClone(receipts)});
+ return {paid,test,refund,batch};
+}
+export function carrierReceiptFixture(workspaceId,now,{old=false,capturedAt=now}={}){
+ const provider='parcel2go',account='synthetic-carrier',booking=old?'old-label':'current-label',trackingRef=old?'old-tracking':'current-tracking';
+ return {mode:'synthetic-carrier-receipt/v1',workspaceId,provider,account,capturedAt,
+  booking:{orderRef:'SAMPLE-PARCEL',booking,bookedAt:now-(old?9000:8000),trackingRef,status:'active'},
+  events:[{id:old?'old-scan-receipt':'current-scan-receipt',workspaceId,provider,account,orderRef:'SAMPLE-PARCEL',booking,trackingRef,
+   observedAt:now-(old?7000:6000),stage:'drop_off_scanned',proofRef:old?'synthetic-old-scan-proof':'synthetic-current-scan-proof'}]};
+}

@@ -6,6 +6,8 @@ import {evidenceInWorkspace} from './business-evidence-scope.mjs';
 import {planStockFromSources} from './business-memory-stock-sources.mjs';
 import {classifyMarketingOrderEvidence} from './marketing-order-evidence.mjs';
 import {inspectMemoryOrderSource,missingMemoryOrderObservation,memoryOrderReviewReason} from './business-memory-order-source.mjs';
+import {inspectSyntheticPaymentReceipts,MEMORY_PAYMENT_SOURCE_TTL_MS} from './business-memory-payment-source.mjs';
+import {inspectMemoryCarrierReceipt} from './business-memory-carrier-source.mjs';
 
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(x);
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=8.64e15;
@@ -27,12 +29,14 @@ const fields={
   handover:['orderRef','booking','stage'],
   rule:['code','owner','dueAt'],
   prompt:['actionId','version','urgency'],
-  order_observation:['provider','identity','collection','availability','reason','financialStatus','fulfillmentStatus','cancelled','sourceFormat','manifestStatus','sourceCapturedAt','sourceDigest']
+  order_observation:['provider','identity','collection','availability','reason','financialStatus','fulfillmentStatus','cancelled','sourceFormat','manifestStatus','sourceCapturedAt','sourceDigest'],
+  receipt_observation:['domain','provider','account','collection','availability','reason']
 };
 const sources={stock:['confirmed_owner_rule','verified_count','confirmed_owner_supplier_decision'],
   payment:['verified_payment_read'],attribution:['verified_order_action_receipt','click_correlation'],
   promise:['verified_owner_commitment'],label:['verified_paid_booking'],handover:['verified_carrier_tracking'],
-  rule:['verified_owner_decision'],prompt:['local_prompt_acknowledgement'],order_observation:['retained_order_snapshot']};
+  rule:['verified_owner_decision'],prompt:['local_prompt_acknowledgement'],order_observation:['retained_order_snapshot'],
+  receipt_observation:['local_synthetic_receipt_read']};
 const empty=()=>({schema:'runvara-business-memory/v1',entries:[]});
 function journal(state){
   const j=state.businessMemory??empty();
@@ -46,7 +50,7 @@ function owner(state,session){
   if(matches.length!==1||u.role!=='owner'||u.active!==true||u.passwordChangeRequired||u.sessionVersion!==session.sessionVersion) fail('MEMORY_OWNER_REQUIRED');
 }
 function validate(row,w,now){
-  const allowed=['id','workspaceId','kind','subject','observedAt','receivedAt','expiresAt','supersedes','certainty','sourceRef','sourceKind','value','audit'];
+  const allowed=['id','workspaceId','kind','subject','observedAt','receivedAt','expiresAt','supersedes','certainty','sourceRef','sourceKind','value','audit','sourceEvidence'];
   if(!row||Object.keys(row).some(k=>!allowed.includes(k))||row.workspaceId!==w||!evidenceInWorkspace(row,w)||
     ![row.id,row.subject,row.sourceRef].every(key)||!Object.hasOwn(fields,row.kind)||!sources[row.kind].includes(row.sourceKind)||
     !time(now)||!time(row.observedAt)||!time(row.receivedAt)||row.observedAt>row.receivedAt||row.receivedAt>now||
@@ -64,7 +68,7 @@ function validate(row,w,now){
   const required={stock:['sku','locationId','sourceKind'],payment:['provider','account','orderId','transactionId','mode','status','amountPence','currency','paidAt'],
     attribution:['provider','account','orderId','transactionId','actionId','actionAt','linkedAt'],promise:['orderRef','owner','dueAt'],
     label:['orderRef','booking','bookedAt'],handover:['orderRef','booking','stage'],rule:['code','owner','dueAt'],prompt:['actionId','version','urgency'],
-    order_observation:['provider','identity','collection','availability','reason']};
+    order_observation:['provider','identity','collection','availability','reason'],receipt_observation:['domain','provider','account','collection','availability','reason']};
   if(required[row.kind].some(k=>!Object.hasOwn(v,k))) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='stock'&&(v.sourceKind!==row.sourceKind||row.subject!==v.sku+':'+v.locationId)) fail('MEMORY_VALUE_INVALID');
   if(row.kind==='promise'&&(!time(v.dueAt)||v.dueAt<row.observedAt)||row.kind==='label'&&(!time(v.bookedAt)||v.bookedAt>row.observedAt)) fail('MEMORY_VALUE_INVALID');
@@ -85,6 +89,25 @@ function validate(row,w,now){
     row.subject!==(v.identity===v.collection?'shopify-source-review':'shopify:'+v.identity)||
     !['available','retained','missing','unavailable'].includes(v.availability)||
     v.sourceCapturedAt!==undefined&&v.sourceCapturedAt>row.observedAt))fail('MEMORY_VALUE_INVALID');
+  if(row.sourceEvidence!==undefined){
+    const s=row.sourceEvidence;
+    if(!s||typeof s!=='object'||Array.isArray(s))fail('MEMORY_SOURCE_INVALID');
+    const evidenceFields=['qualification','domain','provider','account','collection','identity','sourceObservedAt','snapshotDigest','binding'];
+    if(Object.hasOwn(s,'eventObservedAt'))evidenceFields.push('eventObservedAt');
+    if(!exact(s,evidenceFields)||
+      s.qualification!=='synthetic_only'||!['payment','carrier'].includes(s.domain)||
+      ![s.provider,s.account].every(key)||![s.collection,s.identity,s.snapshotDigest,s.binding].every(digest)||
+      !time(s.sourceObservedAt)||s.sourceObservedAt>row.observedAt||
+      !['payment','handover','receipt_observation'].includes(row.kind)||
+      row.kind==='payment'&&(s.domain!=='payment'||s.provider!==v.provider||s.account!==v.account)||
+      row.kind==='handover'&&s.domain!=='carrier'||
+      s.eventObservedAt!==undefined&&(s.domain!=='carrier'||row.kind!=='handover'||!time(s.eventObservedAt)||s.eventObservedAt>s.sourceObservedAt)||
+      row.kind==='handover'&&row.certainty==='verified'&&s.eventObservedAt===undefined)fail('MEMORY_SOURCE_INVALID');
+    if(row.certainty==='verified'&&row.expiresAt!==Math.min(s.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998))fail('MEMORY_SOURCE_INVALID');
+  }
+  if(row.kind==='receipt_observation'&&(!row.sourceEvidence||row.sourceEvidence.domain!==v.domain||
+    row.sourceEvidence.provider!==v.provider||row.sourceEvidence.account!==v.account||row.sourceEvidence.collection!==v.collection||
+    !['available','unavailable','missing'].includes(v.availability)))fail('MEMORY_SOURCE_INVALID');
   if(Buffer.byteLength(JSON.stringify(row))>4096) fail('MEMORY_RECORD_TOO_LARGE');
   return structuredClone(row);
 }
@@ -99,14 +122,17 @@ function historySummary(row){
   if(row.kind==='rule')return ({review_shipping:'Review shipping',review_pricing:'Review pricing',review_process:'Review operating process'})[v.code]+`; owner: ${v.owner}.`;
   if(row.kind==='promise')return `Dispatch commitment: ${v.orderRef}; owner: ${v.owner}.`;
   if(row.kind==='label')return `Paid booking: ${v.booking}; handover still needs carrier evidence.`;
-  if(row.kind==='handover')return `Carrier evidence: ${v.stage}; booking: ${v.booking}.`;
+  if(row.kind==='handover')return `Carrier evidence: ${v.stage}; booking: ${v.booking}.`+
+    (row.sourceEvidence?.eventObservedAt!==undefined?` Scan observed: ${new Date(row.sourceEvidence.eventObservedAt).toISOString()}.`:'');
   if(row.kind==='payment')return `Payment observation: ${v.mode}, ${v.status}; order: ${v.orderId}.`;
   if(row.kind==='attribution')return `Order/action association: ${v.actionId}; not evidence of causation.`;
   if(row.kind==='order_observation')return `Retained Shopify observation: ${v.availability}; ${v.financialStatus??v.reason}. Payment, test status and carrier handover remain unverified.`;
+  if(row.kind==='receipt_observation')return `Synthetic ${v.domain} receipt source: ${v.availability}; ${v.reason}. Production binding remains unverified.`;
   return '';
 }
 function correctionValid(row,old){
-  if(!old||topic(old)!==topic(row)||old.observedAt>=row.observedAt)return false;
+  if(!old||topic(old)!==topic(row)||old.observedAt>row.observedAt||
+    old.observedAt===row.observedAt&&!(old.sourceEvidence&&row.sourceEvidence))return false;
   const stable=['payment','attribution'].includes(row.kind)?['provider','account','orderId']:['promise','label','handover'].includes(row.kind)?['orderRef']:[];
   return stable.every(k=>old.value[k]===row.value[k]);
 }
@@ -137,7 +163,7 @@ export function projectBusinessMemory(state,now){
   const actions=[],completed=[];
   function add(subject,code,reason,assignee,dueAt,rows,status='proposed'){
     const actionId=hash([w,subject,code]),facts=rows.map(r=>[r.id,hash(r)]).sort();
-    const version=hash(code==='check_retained_order'?[facts,reason]:facts);
+    const version=hash(code==='check_retained_order'||rows.some(r=>r.sourceEvidence)?[facts,reason]:facts);
     const urgency=dueAt===null?'review':now>=dueAt?'overdue':dueAt-now<=86400000?'due_soon':'upcoming';
     const acknowledged=j.entries.some(r=>r.kind==='prompt'&&r.value.actionId===actionId&&r.value.version===version&&r.value.urgency===urgency);
     actions.push({actionId,version,subject,code,reason,owner:assignee??'Owner to assign',dueAt,urgency,status,
@@ -146,12 +172,18 @@ export function projectBusinessMemory(state,now){
       promptDue:!acknowledged&&urgency!=='upcoming',approval:'Review only; separate approval required for external action',executionAllowed:false});
   }
   for(const [k,r] of results){
-    if(r.status!=='current'&&!['prompt','stock','label','handover','order_observation'].includes(r.rows[0]?.kind))add(r.rows[0].subject,'check_'+r.rows[0].kind,
+    if(r.status!=='current'&&!['prompt','stock','label','handover','order_observation','receipt_observation'].includes(r.rows[0]?.kind))add(r.rows[0].subject,'check_'+r.rows[0].kind,
       'Check '+r.rows[0].kind+' evidence: '+r.status+'.',null,null,r.rows,'blocked');
   }
   for(const r of results.values())if(r.rows[0]?.kind==='order_observation'){
     const reason=r.status==='conflict'?'Check conflicting retained order observations before acting.':memoryOrderReviewReason(r.head,now);
     if(reason)add(r.rows[0].subject,'check_retained_order',reason,null,null,r.rows,'blocked');
+  }
+  for(const r of results.values())if(r.rows[0]?.kind==='receipt_observation'){
+    const v=r.head?.value;
+    if(r.status!=='current'||v.availability!=='available')add(r.rows[0].subject,'check_source_evidence',
+      `Check synthetic ${v?.domain??'receipt'} source: ${(['stale','conflict'].includes(r.status)?r.status:v?.reason??r.status).replaceAll('_',' ')}. Production binding remains unverified.`,
+      null,null,r.rows,'blocked');
   }
   for(const p of current('promise')){
     const label=by('label',p.subject),scan=by('handover',p.subject),v=p.value;
@@ -163,7 +195,7 @@ export function projectBusinessMemory(state,now){
       add(p.subject,'check_handover','Check stale, uncertain or conflicting carrier evidence before closing this dispatch.',v.owner,v.dueAt,[p,...scan.rows],'blocked');continue;
     }
     const handed=l&&s&&l.value.orderRef===v.orderRef&&s.value.orderRef===v.orderRef&&s.value.booking===l.value.booking&&
-      l.value.bookedAt>=p.observedAt&&s.observedAt>=l.value.bookedAt&&
+      l.value.bookedAt>=p.observedAt&&(s.sourceEvidence?.eventObservedAt??s.observedAt)>=l.value.bookedAt&&
       ['drop_off_scanned','carrier_collected','carrier_in_transit','delivered'].includes(s.value.stage);
     if(handed){completed.push({subject:p.subject,status:'completed',reason:'Matching current carrier scan verified.',source:s.sourceRef,observedAt:s.observedAt});continue;}
     const validLabel=l&&l.value.orderRef===v.orderRef&&l.value.bookedAt>=p.observedAt;
@@ -205,7 +237,10 @@ export function projectBusinessMemory(state,now){
     reviews:j.entries.filter(r=>r.kind==='prompt'&&r.audit).map(r=>({id:r.id,actionId:r.value.actionId,version:r.value.version,
       urgency:r.value.urgency,observedAt:r.observedAt,audit:structuredClone(r.audit)})),
     history:j.entries.filter(r=>r.kind!=='prompt').map(r=>({id:r.id,kind:r.kind,subject:r.subject,source:r.sourceRef,observedAt:r.observedAt,summary:historySummary(r),
-      status:j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status,...(r.audit?{audit:structuredClone(r.audit)}:{})})),externalWrites:false};
+      status:j.entries.some(n=>n.supersedes===r.id)?'corrected':results.get(topic(r)).status,...(r.audit?{audit:structuredClone(r.audit)}:{}),
+      ...(r.sourceEvidence?{qualification:'synthetic_only',sourceObservedAt:r.sourceEvidence.sourceObservedAt,
+        ...(r.sourceEvidence.eventObservedAt!==undefined?{eventObservedAt:r.sourceEvidence.eventObservedAt}:{})}:{})})),
+    ...(j.entries.some(r=>r.sourceEvidence)?{sourceEvidence:{qualification:'synthetic_only',productionReady:false,liveBinding:'unverified'}}:{}),externalWrites:false};
 }
 
 export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEnabled}={}){
@@ -223,9 +258,108 @@ export function createLocalBusinessMemory({store,env,schedulerEnabled,agentOpsEn
     }
   }
   return Object.freeze({
+    // Opaque receipt tokens can only be issued by explicitly synthetic local
+    // composition. This path has no HTTP route and no provider authority.
+    async captureSyntheticSourceEvidence(session,input,now){
+      if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||
+        Object.keys(input).some(k=>!['payment','carrier'].includes(k))||!time(now)||now>=253402300799999)fail('MEMORY_SOURCE_INVALID');
+      return change(session,(j,state)=>{
+        projectBusinessMemory(state,now);
+        let added=0;
+        const heads=rows=>{const superseded=new Set(rows.map(r=>r.supersedes));return rows.filter(r=>!superseded.has(r.id));};
+        const semantic=row=>({value:row.value,certainty:row.certainty,expiresAt:row.expiresAt,sourceRef:row.sourceRef,sourceEvidence:row.sourceEvidence});
+        const put=draft=>{
+          const existing=heads(j.entries.filter(r=>topic(r)===topic(draft)));
+          if(existing.length>1)fail('MEMORY_SOURCE_CONFLICT');
+          const old=existing[0];
+          if(old&&hash(semantic(old))===hash(semantic(draft)))return;
+          if(old&&(now<old.observedAt||now===old.observedAt&&!old.sourceEvidence))fail('MEMORY_SOURCE_TIME_NOT_ADVANCED');
+          const row=validate({...draft,id:'receipt_'+hash([session.workspaceId,topic(draft),semantic(draft),old?.id??null]),
+            workspaceId:session.workspaceId,observedAt:now,receivedAt:now,supersedes:old?.id??null},session.workspaceId,now);
+          if(old&&!correctionValid(row,old))fail('MEMORY_SOURCE_INVALID');
+          j.entries.push(row);added++;
+        };
+        const metadata=(source,domain,identity,binding,collection=source.collection)=>({qualification:'synthetic_only',domain,
+          provider:source.provider,account:source.account,collection,identity,sourceObservedAt:source.sourceObservedAt,
+          snapshotDigest:source.snapshotDigest,binding});
+        const checkSource=(source,collection)=>{
+          if(!source.scopeValid||!digest(collection)||!time(source.sourceObservedAt)||source.sourceObservedAt>now)fail('MEMORY_SOURCE_INVALID');
+          const previous=heads(j.entries.filter(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection));
+          if(previous.length>1)fail('MEMORY_SOURCE_CONFLICT');
+          const old=previous[0];
+          if(old&&source.sourceObservedAt<old.sourceEvidence.sourceObservedAt)fail('MEMORY_SOURCE_TIME_NOT_ADVANCED');
+          return Boolean(j.entries.some(r=>r.kind==='receipt_observation'&&r.sourceEvidence?.collection===collection&&/conflict/.test(r.value.reason))||
+            old&&source.sourceObservedAt===old.sourceEvidence.sourceObservedAt&&source.snapshotDigest!==old.sourceEvidence.snapshotDigest);
+        };
+        const observe=(source,domain,collection,binding,available,reason)=>{
+          const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
+          put({kind:'receipt_observation',subject:domain+'-source:'+collection,sourceKind:'local_synthetic_receipt_read',
+            sourceRef:'synthetic-source:'+hash([collection,source.snapshotDigest,reason]),certainty:available?'verified':'uncertain',
+            expiresAt:available?expiry:null,value:{domain,provider:source.provider,account:source.account,collection,
+              availability:available?'available':'unavailable',reason},sourceEvidence:metadata(source,domain,collection,binding,collection)});
+        };
+        if(Object.hasOwn(input,'payment')){
+          const source={...inspectSyntheticPaymentReceipts(session.workspaceId,input.payment,now)};
+          if(checkSource(source,source.collection)){source.complete=false;source.payments=[];source.reason='source_snapshot_conflict';}
+          // Reader source identity is immutable fixture provenance; it is not a
+          // statement that a live account has been authenticated.
+          if(source.provider!=='shopify'||!key(source.account))fail('MEMORY_SOURCE_INVALID');
+          const previous=heads(j.entries.filter(r=>r.kind==='payment'&&r.sourceEvidence?.collection===source.collection));
+          const incoming=new Map((source.complete?source.payments:[]).map(r=>[r.subject,r]));
+          const binding=hash([session.workspaceId,source.provider,source.account]);
+          for(const old of previous)if(!incoming.has(old.subject))incoming.set(old.subject,{identity:old.sourceEvidence.identity,subject:old.subject,
+            sourceRef:'synthetic-payment:'+hash([source.snapshotDigest,old.subject,source.complete?'missing':'unavailable']),certainty:'uncertain',
+            value:{...old.value,status:source.complete?'missing':'unavailable'}});
+          for(const item of incoming.values()){
+            const value=structuredClone(item.value);
+            let certainty=item.certainty;
+            const prior=j.entries.filter(r=>r.kind==='payment'&&r.sourceEvidence?.identity===item.identity);
+            if(certainty==='verified'&&value.mode==='live'&&value.status==='captured'){
+              const negative=prior.some(r=>/refund/.test(r.value.status));
+              const revised=prior.some(r=>['captured','refunded','partially_refunded','refund_pending'].includes(r.value.status)&&
+                ['transactionId','amountPence','currency','paidAt','mode'].some(k=>r.value[k]!==value[k]));
+              const rebound=j.entries.some(r=>r.kind==='payment'&&r.value.provider===value.provider&&r.value.account===value.account&&
+                r.value.transactionId===value.transactionId&&['orderId','amountPence','currency','paidAt','mode'].some(k=>r.value[k]!==value[k]));
+              if(negative||revised||rebound){certainty='uncertain';value.status=negative?'refund_unreconciled':rebound?'transaction_binding_conflict':'payment_revision_unreconciled';}
+            }
+            const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
+            if(expiry<=now)certainty='uncertain';
+            put({kind:'payment',subject:item.subject,sourceKind:'verified_payment_read',sourceRef:item.sourceRef,
+              certainty,expiresAt:certainty==='verified'?expiry:null,value,
+              sourceEvidence:metadata(source,'payment',item.identity,binding)});
+          }
+          observe(source,'payment',source.collection,binding,source.complete,source.reason);
+        }
+        if(Object.hasOwn(input,'carrier')){
+          const c=input.carrier;
+          if(!exact(c,['receipt','subject','provider','account','trackingRef'])||![c.subject,c.provider,c.account,c.trackingRef].every(key))fail('MEMORY_SOURCE_INVALID');
+          const promise=resolution(j.entries.filter(r=>r.kind==='promise'&&r.subject===c.subject),now);
+          const label=resolution(j.entries.filter(r=>r.kind==='label'&&r.subject===c.subject),now);
+          if(promise.status!=='current'||label.status!=='current'||label.head.value.orderRef!==promise.head.value.orderRef||
+            label.head.value.bookedAt<promise.head.observedAt)fail('MEMORY_SOURCE_INVALID');
+          const l=label.head.value,expected={workspaceId:session.workspaceId,provider:c.provider,account:c.account,
+            orderRef:l.orderRef,booking:l.booking,bookedAt:l.bookedAt,trackingRef:c.trackingRef};
+          const source=inspectMemoryCarrierReceipt(c.receipt,expected,now),collection=hash([session.workspaceId,c.subject,c.provider,c.account]);
+          const conflicted=checkSource(source,collection);
+          const binding=hash([c.provider,c.account,c.trackingRef]),previous=heads(j.entries.filter(r=>r.kind==='handover'&&r.subject===c.subject));
+          if(previous.some(r=>r.value.booking===l.booking&&r.sourceEvidence&&r.sourceEvidence.binding!==binding))fail('MEMORY_SOURCE_INVALID');
+          let verified=source.status==='verified'&&!conflicted,reason=conflicted?'source_snapshot_conflict':source.reason;
+          if(j.entries.some(r=>r.kind==='handover'&&r.subject===c.subject&&r.value.booking===l.booking&&
+            /cancelled|refunded|returned_to_sender|delivery_failed/.test(r.value.stage))){verified=false;reason='booking_negative_evidence_unreconciled';}
+          const expiry=Math.min(source.sourceObservedAt+MEMORY_PAYMENT_SOURCE_TTL_MS,253402300799998);
+          put({kind:'handover',subject:c.subject,sourceKind:'verified_carrier_tracking',sourceRef:source.sourceRef,
+            certainty:verified?'verified':'uncertain',expiresAt:verified?expiry:null,
+            value:{orderRef:l.orderRef,booking:l.booking,stage:verified?source.stage:reason},
+            sourceEvidence:{...metadata(source,'carrier',source.identity,binding,collection),
+              ...(verified?{eventObservedAt:source.observedAt}:{})}});
+          observe(source,'carrier',collection,binding,verified,reason);
+        }
+        return added||false;
+      });
+    },
     async append(session,input,now){
-      if(input&&Object.hasOwn(input,'audit'))fail('MEMORY_RECORD_INVALID');
-      const row=validate(input,session.workspaceId,now);if(['prompt','order_observation'].includes(row.kind))fail('MEMORY_RECORD_INVALID');
+      if(input&&(Object.hasOwn(input,'audit')||Object.hasOwn(input,'sourceEvidence')))fail('MEMORY_RECORD_INVALID');
+      const row=validate(input,session.workspaceId,now);if(['prompt','order_observation','receipt_observation'].includes(row.kind))fail('MEMORY_RECORD_INVALID');
       return change(session,j=>{
         const duplicate=j.entries.find(r=>r.id===row.id);
         if(duplicate){if(hash(duplicate)!==hash(row))fail('MEMORY_EVENT_CONFLICT');return false;}

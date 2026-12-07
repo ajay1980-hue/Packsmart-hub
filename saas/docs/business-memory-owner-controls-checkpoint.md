@@ -47,6 +47,8 @@ Keep a pre-test synthetic FileStore snapshot when exercising rollback. Earlier r
 
 ## Next action
 
+The following local receipt qualification stage is now recorded in [business-memory-receipt-source-checkpoint.md](business-memory-receipt-source-checkpoint.md). The owner-controls results above remain evidence for this earlier milestone.
+
 Continue from this candidate on `codex/business-memory-release-candidate`; do not reapply earlier milestone patches. The next useful local task is strengthening retained source contracts for a verified payment/test flag and booking-to-carrier-scan join, using synthetic contracts before any live promotion. Imported `PAID` or `FULFILLED` status remains a check, not proof. Owner correction of other rule types requires an equally bounded, provenance-preserving contract rather than a generic evidence editor.
 
 There is no new owner decision needed for that local work. Actual provider identity, protected-staging access, production Supabase capacity/concurrency and successful backup/rollback coverage remain unverified. Those are release boundaries, not evidence of a newly failed deployment. Keep the existing update schedule and approval controls unchanged.

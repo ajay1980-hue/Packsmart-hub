@@ -10,20 +10,26 @@ import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
 import {createSessionToken} from '../lib/security.mjs';
 import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
-import {memoryFixtures,retainedOrder} from './business-memory-fixtures.mjs';
+import {memoryFixtures,retainedOrder,paymentReceiptFixtures,carrierReceiptFixture} from './business-memory-fixtures.mjs';
+import {issueSyntheticPaymentReceiptBatch} from '../lib/business-memory-payment-source.mjs';
+import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
 const env={NODE_ENV:'test',SAAS_STATE_FILE:file};
 const store=createStore(env),memory=createLocalBusinessMemory({store,env,schedulerEnabled:false,agentOpsEnabled:false});
-const states=[],sessions=[],fixtures=[];
+const states=[],sessions=[],fixtures=[],paymentFixtures=[],paymentReceipts=[];
 for(const w of ['sample-packsmart','sample-second']){
  const s=seedWorkspaceState({}, {workspaceId:w,name:w+' · SAMPLE DATA',email:w+'@example.test',passwordHash:'fixture-only'});
  s.orders=[retainedOrder('same-source-order',{financialStatus:w==='sample-second'?'REFUNDED':'PAID',customerEmail:'private-customer@example.test'})];
  await store.save(w,s);states.push(s);
  const session={workspaceId:w,userId:s.users[0].id,sessionVersion:1};sessions.push(session);
  const f=memoryFixtures(w,now);fixtures.push(f);
- for(const r of f.initial)await memory.append(session,w==='sample-second'&&r.kind==='promise'?{...r,value:{...r.value,orderRef:'SECOND-PARCEL',owner:'Second-owner'}}:r,now);
+ for(const r of f.initial.filter(r=>!['payment','handover'].includes(r.kind)))await memory.append(session,w==='sample-second'&&r.kind==='promise'?{...r,value:{...r.value,orderRef:'SECOND-PARCEL',owner:'Second-owner'}}:r,now);
+ const payments=paymentReceiptFixtures(w,now);paymentFixtures.push(payments);
+ const receipt=issueSyntheticPaymentReceiptBatch(payments.batch());paymentReceipts.push(receipt);
+ assert.equal(await memory.captureSyntheticSourceEvidence(session,{payment:receipt},now),3);
+ assert.equal(await memory.captureSyntheticSourceEvidence(session,{payment:receipt},now),false,'duplicate synthetic capture does not add another sale');
  await memory.captureRetainedOrders(session,now);
 }
 let child,browser,base;
@@ -86,6 +92,7 @@ try{
   try{
    await card.waitFor({state:'visible'});
    const text=await card.textContent();
+   assert.match(text,/Synthetic local rehearsal · recorded evidence only/);
    assert.match(text,/1 verified paid orders · 1 test orders excluded · 1 attribution unknown/);
    assert.match(text,/campaign link does not prove it caused a sale/);
    assert.match(text,/Verify the payment capture and test-order flag/);
@@ -105,6 +112,7 @@ try{
    assert.equal(await card.locator('[data-memory-rule-id]').count(),1,'only the current owner rule is editable');
    const snapshot=await page.evaluate(async()=>await(await fetch('/api/bootstrap')).json());
    assert.ok(snapshot.dashboard.businessMemory.actions.every(a=>a.executionAllowed===false));
+   assert.deepEqual(snapshot.dashboard.businessMemory.sourceEvidence,{qualification:'synthetic_only',productionReady:false,liveBinding:'unverified'});
    assert.ok(await card.evaluate(node=>node.getBoundingClientRect().right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1),'fits viewport');
    await card.getByText('Decision and evidence history',{exact:true}).click();
    if(evidenceDir){
@@ -211,7 +219,15 @@ try{
   assert.equal(staleReview.status,200);assert.equal(staleReview.body.changed,false);
   assert.equal(staleReview.body.businessMemory.actions.find(x=>x.actionId===retainedAction.actionId).promptDue,true,'old evidence cannot acknowledge the changed source');
   assert.match(await restarted.card.textContent(),/1 verified paid orders/);
-  await memory.append(sessions[0],fixtures[0].scan,Date.now());
+  const carrierContext={subject:'dispatch-one',provider:'parcel2go',account:'synthetic-carrier',trackingRef:'current-tracking'};
+  const oldReceipt=createSyntheticMemoryCarrierReceipt(carrierReceiptFixture(sessions[0].workspaceId,now,{old:true,capturedAt:Date.now()}));
+  await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:oldReceipt}},Date.now());
+  await restarted.page.reload({waitUntil:'networkidle'});
+  assert.equal((await snapshot(restarted.page)).dashboard.businessMemory.completed.length,0,'an old booking scan cannot clear the current dispatch');
+  assert.ok((await snapshot(restarted.page)).dashboard.businessMemory.actions.some(x=>x.subject==='dispatch-one'));
+  const currentReceipt=createSyntheticMemoryCarrierReceipt(carrierReceiptFixture(sessions[0].workspaceId,now,{capturedAt:Date.now()}));
+  await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:currentReceipt}},Date.now());
+  assert.equal(await memory.captureSyntheticSourceEvidence(sessions[0],{carrier:{...carrierContext,receipt:currentReceipt}},Date.now()),false,'duplicate matching carrier receipt is quiet');
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.equal(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').count(),0);
   assert.match(await restarted.card.textContent(),/Completed on verified evidence.*dispatch-one/s);
@@ -225,10 +241,39 @@ try{
   assert.match(await restarted.card.locator('ol').textContent(),/Check rule evidence: conflict/);
   const linked={...fixtures[0].click,id:'verified-link',sourceKind:'verified_order_action_receipt',supersedes:fixtures[0].click.id,observedAt:now+3,receivedAt:now+3};
   await memory.append(sessions[0],linked,Date.now());
-  assert.equal(await memory.append(sessions[0],fixtures[0].paid,Date.now()),false);
+  assert.equal(await memory.captureSyntheticSourceEvidence(sessions[0],{payment:paymentReceipts[0]},Date.now()),false);
   await restarted.page.reload({waitUntil:'networkidle'});
   assert.match(await restarted.card.textContent(),/1 verified paid orders · 1 test orders excluded · 0 attribution unknown · 1 action-linked, not causal/);
+  const payments=paymentFixtures[0];
+  const refundReceipt=issueSyntheticPaymentReceiptBatch(payments.batch([payments.paid,payments.test,payments.refund],Date.now()));
+  await memory.captureSyntheticSourceEvidence(sessions[0],{payment:refundReceipt},Date.now());
+  await restarted.page.reload({waitUntil:'networkidle'});
+  const refunded=(await snapshot(restarted.page)).dashboard.businessMemory;
+  assert.equal(refunded.marketing.observedPaid,0,'refunded source cannot remain a verified paid order');
+  assert.equal(refunded.marketing.testOrdersExcluded,1);
+  assert.equal(refunded.marketing.actionLinkedNotCausal,0,'campaign association cannot override refunded payment');
+  assert.ok(refunded.actions.some(x=>/payment|refund/.test(x.code+' '+x.reason)),'refund requires checking');
+  const conflictingReceipt=issueSyntheticPaymentReceiptBatch(payments.batch([payments.paid,payments.test,payments.refund,{...payments.paid,amountPence:3438}],Date.now()));
+  await memory.captureSyntheticSourceEvidence(sessions[0],{payment:conflictingReceipt},Date.now());
+  await restarted.page.reload({waitUntil:'networkidle'});
+  const conflicted=(await snapshot(restarted.page)).dashboard.businessMemory;
+  assert.equal(conflicted.marketing.observedPaid,0,'conflicting source receipts cannot silently revive a paid sale');
+  assert.ok(conflicted.actions.some(x=>/payment|source|receipt/.test(x.code+' '+x.reason)),'conflicting receipt source requires checking');
+
+
  }finally{await restarted.ctx.close();}
+ await stop();await start();
+ const sourceRestarted=await open(0);
+ try{
+  await sourceRestarted.card.waitFor({state:'visible'});
+  const recovered=(await snapshot(sourceRestarted.page)).dashboard.businessMemory;
+  assert.match(await sourceRestarted.card.textContent(),/Synthetic local rehearsal · recorded evidence only/);
+  assert.equal(recovered.marketing.observedPaid,0,'refund/conflict suppression survives an actual second restart');
+  assert.ok(recovered.actions.some(x=>/payment|source|receipt/.test(x.code+' '+x.reason)));
+  assert.ok(recovered.actions.some(x=>x.code==='check_rule'&&/conflict/.test(x.reason)),'conflicting rules remain unresolved after restart');
+  assert.ok(recovered.completed.some(x=>x.subject==='dispatch-one'),'matching receipt closure survives restart');
+  assert.ok((await store.get(sessions[0].workspaceId)).businessMemory.entries.some(r=>r.kind==='payment'&&r.value.status==='refunded'),'refund history is retained');
+ }finally{await sourceRestarted.ctx.close();}
  const secondRestarted=await open(1);
  try{
   await secondRestarted.card.waitFor({state:'visible'});
@@ -247,7 +292,7 @@ try{
  assert.deepEqual(provider,[]);assert.deepEqual(external,[]);assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the two bounded local memory endpoints were allowed.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; old-booking scan rejection and current-label-only normalized carrier receipt completion; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the two bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }
