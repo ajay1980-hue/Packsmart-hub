@@ -1,0 +1,3 @@
+(node:5) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; owner isolation and read-only approval boundary. 0 provider calls, 0 external browser requests, 0 browser mutations.

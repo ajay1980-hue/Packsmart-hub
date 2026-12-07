@@ -1,4 +1,10 @@
 // Synthetic fixtures only. No production IDs or customer details.
+export function retainedOrder(id='one',extra={}){
+ return {id,externalId:id,provider:'shopify',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',
+   createdAt:'2026-12-06T12:00:00.000Z',updatedAt:'2026-12-06T12:00:00.000Z',cancelledAt:null,
+   total:'100',currentTotal:'100',refunds:'0',tax:'0',currentTax:'0',discounts:'0',shippingCharged:'0',currency:'GBP',
+   lineItems:[{id:id+'-line',sku:'SAMPLE',quantity:1,gross:'100',net:'100'}],...extra};
+}
 export function memoryFixtures(w,now){
  const entry=(id,kind,subject,sourceKind,value,extra={})=>({id,workspaceId:w,kind,subject,sourceKind,sourceRef:'proof-'+id,
    observedAt:now-10000,receivedAt:now-9000,expiresAt:null,supersedes:null,certainty:'verified',value,...extra});

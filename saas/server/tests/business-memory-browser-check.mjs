@@ -10,7 +10,7 @@ import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
 import {createSessionToken} from '../lib/security.mjs';
 import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
-import {memoryFixtures} from './business-memory-fixtures.mjs';
+import {memoryFixtures,retainedOrder} from './business-memory-fixtures.mjs';
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
@@ -19,10 +19,12 @@ const store=createStore(env),memory=createLocalBusinessMemory({store,env,schedul
 const states=[],sessions=[],fixtures=[];
 for(const w of ['sample-packsmart','sample-second']){
  const s=seedWorkspaceState({}, {workspaceId:w,name:w+' · SAMPLE DATA',email:w+'@example.test',passwordHash:'fixture-only'});
+ s.orders=[retainedOrder('same-source-order',{financialStatus:w==='sample-second'?'REFUNDED':'PAID',customerEmail:'private-customer@example.test'})];
  await store.save(w,s);states.push(s);
  const session={workspaceId:w,userId:s.users[0].id,sessionVersion:1};sessions.push(session);
  const f=memoryFixtures(w,now);fixtures.push(f);
  for(const r of f.initial)await memory.append(session,w==='sample-second'&&r.kind==='promise'?{...r,value:{...r.value,orderRef:'SECOND-PARCEL',owner:'Second-owner'}}:r,now);
+ await memory.captureRetainedOrders(session,now);
 }
 let child,browser,base;
 const provider=[],external=[],writes=[],pageErrors=[];
@@ -60,6 +62,9 @@ try{
    const text=await card.textContent();
    assert.match(text,/1 verified paid orders · 1 test orders excluded · 1 attribution unknown/);
    assert.match(text,/campaign link does not prove it caused a sale/);
+   assert.match(text,/Verify the payment capture and test-order flag/);
+   assert.match(text,/FULFILLED is not a matching carrier scan/);
+   assert.doesNotMatch(text,/private-customer|matching refund and payment receipts/);
    assert.match(text,/dispatch-one.*Proposed.*Paid label ready; handover remains unverified/s);
    assert.match(text,/Dispatch-owner/);assert.match(text,/Due date needs setting/);
    assert.match(text,/VIRTUAL-TEST.*current verified stock count/s);
@@ -98,17 +103,32 @@ try{
   assert.equal(list.find(a=>a.subject==='dispatch-one').owner,'Second-owner');
   assert.equal(list.find(a=>a.subject==='dispatch-one').code,'check_label','mismatched label must be checked before replacement postage');
   assert.doesNotMatch(await second.card.textContent(),/Dispatch-owner/);
+  assert.match(await second.card.textContent(),/matching refund and payment receipts/);
+  assert.doesNotMatch(await second.card.textContent(),/Verify the payment capture and test-order flag|private-customer/);
  }finally{await second.ctx.close();}
  const anonymous=await open(null);
  try{assert.equal(await anonymous.card.isVisible(),false);assert.equal(await anonymous.page.evaluate(async()=> (await fetch('/api/bootstrap')).status),401);}finally{await anonymous.ctx.close();}
  // Actual server process termination, retained FileStore, new server process.
  const before=await memory.read(sessions[0],Date.now()),a=before.actions.find(x=>x.subject==='dispatch-one');
  assert.equal(await memory.acknowledge(sessions[0],a,Date.now()),true);
+ const retainedAction=before.actions.find(x=>x.code==='check_retained_order');
+ await memory.acknowledge(sessions[0],retainedAction,Date.now());
  await stop();await start();
  const restarted=await open(0);
  try{
   await restarted.card.waitFor({state:'visible'});
   assert.match(await restarted.card.locator('[data-action-id="'+a.actionId+'"]').textContent(),/No repeat prompt/);
+  assert.match(await restarted.card.textContent(),/1 verified paid orders/);
+  assert.equal(await memory.captureRetainedOrders(sessions[0],Date.now()),false);
+  assert.match(await restarted.card.locator('[data-action-id="'+retainedAction.actionId+'"]').textContent(),/No repeat prompt/);
+  const changed=await store.get(sessions[0].workspaceId);
+  changed.orders[0].financialStatus='PARTIALLY_REFUNDED';changed.orders[0].currentTotal='50';
+  changed.orders.push(structuredClone(changed.orders[0]));await store.save(sessions[0].workspaceId,changed);
+  assert.equal(await memory.captureRetainedOrders(sessions[0],Date.now()),1);
+  await restarted.page.reload({waitUntil:'networkidle'});
+  const retainedCard=restarted.card.locator('[data-action-id="'+retainedAction.actionId+'"]');
+  assert.equal(await retainedCard.count(),1);assert.match(await retainedCard.textContent(),/matching refund and payment receipts/);
+  assert.match(await retainedCard.textContent(),/Review pending/);
   assert.match(await restarted.card.textContent(),/1 verified paid orders/);
   await memory.append(sessions[0],fixtures[0].scan,Date.now());
   await restarted.page.reload({waitUntil:'networkidle'});
@@ -133,7 +153,7 @@ try{
  const staff=await open(1);
  try{assert.equal(await staff.card.isVisible(),false);}finally{await staff.ctx.close();}
  assert.deepEqual(provider,[]);assert.deepEqual(external,[]);assert.deepEqual(writes,[]);assert.deepEqual(pageErrors,[]);
- console.log('PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; owner isolation and read-only approval boundary. 0 provider calls, 0 external browser requests, 0 browser mutations.');
+ console.log('PASS: signed-in Command Centre, two synthetic workspaces; paid-order/test/attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restart; prompt dedupe; current-label-only completion; owner isolation and read-only approval boundary. 0 provider calls, 0 external browser requests, 0 browser mutations.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
 }

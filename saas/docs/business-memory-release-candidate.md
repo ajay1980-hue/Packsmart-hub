@@ -2,6 +2,8 @@
 
 Evidence date: 7 December 2026 (Europe/London, GMT).
 
+Follow-on checkpoint: [retained Shopify evidence and storage-contract qualification](business-memory-retained-source-checkpoint.md). The full-suite counts below describe the original `bc519f7` candidate; the follow-on has its own exact-scope verification record.
+
 ## Release boundary
 
 This candidate proves the core against synthetic Packsmart-shaped data in the existing signed-in Command Centre. It is a **local qualification candidate**, not evidence of live connector acceptance or production readiness. The runtime is Node 22.23.5.
