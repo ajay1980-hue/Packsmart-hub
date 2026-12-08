@@ -1,11 +1,13 @@
 import {openPrivateStagingStore} from './business-memory-private-staging-store.mjs';
 import {assertStagingSessionConfig, createPrivateStagingSessionReader} from './business-memory-private-staging-session.mjs';
+import {createSignedStagingReaders} from './business-memory-private-staging-signed-sources.mjs';
 import {createProtectedStagingReconciliationAdapter} from './business-memory-reconciliation-staging-adapter.mjs';
 import {createMemoryStagingReadService} from './business-memory-staging-service.mjs';
 
 const identityFields = ['authorityId', 'sourceIdentity', 'verifierRef'];
 const readerFields = [...identityFields, 'accessMode', 'read', 'checkAvailable'];
-const startupFields = ['directory', 'workspaceId', 'serviceId', 'releaseCommit', 'approvedSources', 'bindingReader', 'readbackReader'];
+const sharedStartupFields = ['directory', 'workspaceId', 'serviceId', 'releaseCommit', 'approvedSources'];
+const startupFields = [...sharedStartupFields, 'bindingReader', 'readbackReader'];
 
 function hasFields(object, required, optional = []) {
   if (!object || Object.getPrototypeOf(object) !== Object.prototype) return false;
@@ -23,10 +25,16 @@ function rejectStartup() {
 // Host-facing composition. Validate the explicitly supplied staging signing
 // key before opening storage or probing either evidence source.
 export async function startAuthenticatedPrivateMemoryStaging(options) {
-  if (!hasFields(options, [...startupFields, 'stagingSessionSecret'], ['clock'])) rejectStartup();
-  const {stagingSessionSecret, ...startup} = options;
-  const sessionConfig = {workspaceId: startup.workspaceId, stagingSessionSecret, clock: startup.clock ?? Date.now};
+  const signed = hasFields(options, [...sharedStartupFields, 'stagingSessionSecret', 'signedSources'], ['clock']);
+  if (!signed && !hasFields(options, [...startupFields, 'stagingSessionSecret'], ['clock'])) rejectStartup();
+  const {stagingSessionSecret, signedSources, ...startup} = options;
+  const {workspaceId, serviceId, releaseCommit, approvedSources, clock = Date.now} = startup;
+  const sessionConfig = {workspaceId, stagingSessionSecret, clock};
   assertStagingSessionConfig(sessionConfig);
+  if (signed) {
+    const readers = createSignedStagingReaders({workspaceId, serviceId, releaseCommit, approvedSources, signedSources, clock});
+    Object.assign(startup, readers);
+  }
   const staging = await startPrivateMemoryStaging(startup);
   return createPrivateStagingSessionReader({staging, ...sessionConfig});
 }

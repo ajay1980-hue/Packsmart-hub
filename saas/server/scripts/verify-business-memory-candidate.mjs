@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const harness = fileURLToPath(new URL('../tests/business-memory-browser-check.mjs', import.meta.url));
-const privateStagingTests = ['entry', 'store', 'session'].map(component =>
+const privateStagingTests = ['entry', 'store', 'session', 'signed-sources'].map(component =>
   fileURLToPath(new URL(`../tests/business-memory-private-staging-${component}.test.mjs`, import.meta.url)));
 
 function git(...args) {

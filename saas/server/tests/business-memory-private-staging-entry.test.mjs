@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {generateKeyPairSync, randomBytes, sign} from 'node:crypto';
 import {mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -132,6 +132,51 @@ test('authenticated entry checks its signer before startup and retained owner ve
     await publishSnapshot({workspace: {id: workspaceId}, users: [{...owner, sessionVersion: owner.sessionVersion + 1}]});
     await assert.rejects(entry.read(token, selection), {code: 'MEMORY_OWNER_REQUIRED'});
     assert.deepEqual(calls, []);
+  });
+
+test('signed evidence startup requires two independently verified sources with no fallback',
+  {skip: process.platform !== 'linux' && 'Private staging snapshots require Linux procfs'}, async t => {
+    const {options, snapshotFile, probes} = await fixture(t);
+    const before = await readFile(snapshotFile);
+    const {bindingReader, readbackReader, ...base} = options;
+    const loads = [];
+    let damageReadback = false;
+    const common = {...context, workspaceId, provider: 'synthetic-provider', account: 'synthetic-account',
+      providerObjectId: 'synthetic-object', observedAt: correctedAt, expiresAt: correctedAt + 60000};
+    function source(role, fields) {
+      const {privateKey, publicKey} = generateKeyPairSync('ed25519');
+      const identity = approvedSources[role];
+      const metadata = {...common, ...fields, schema: 'business-memory-synthetic-staging-' + role + '/v1',
+        verifierRef: identity.verifierRef};
+      const payload = Buffer.from(JSON.stringify({schema: 'business-memory-staging-attestation/v1', role, ...identity, metadata}));
+      const signature = sign(null, payload, privateKey);
+      return {publicKey, async load({signal}) {
+        assert.ok(signal instanceof AbortSignal);
+        loads.push(role);
+        return {payload, signature: role === 'readback' && damageReadback ? Buffer.alloc(64) : signature};
+      }};
+    }
+    const signedSources = {
+      binding: source('binding', {accessMode: 'read_only', evidenceDigest: 'a'.repeat(64)}),
+      readback: source('readback', {collection: 'b'.repeat(64), sourceObservedAt: correctedAt,
+        snapshotDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64)})
+    };
+    const startup = {...base, stagingSessionSecret: randomBytes(32).toString('hex'), signedSources};
+    for (const invalid of [{...startup, bindingReader}, {...startup, readbackReader},
+      {...startup, signedSources: {binding: signedSources.binding}}, {...startup, stagingSessionSecret: ''}]) {
+      await assert.rejects(startAuthenticatedPrivateMemoryStaging(invalid));
+    }
+    assert.deepEqual(loads, []);
+    damageReadback = true;
+    await assert.rejects(startAuthenticatedPrivateMemoryStaging(startup), {code: 'MEMORY_PRIVATE_STAGING_SOURCE_UNAVAILABLE'});
+    assert.deepEqual(loads, ['binding', 'readback']);
+    loads.length = 0;
+    damageReadback = false;
+    const entry = await startAuthenticatedPrivateMemoryStaging(startup);
+    assert.deepEqual(Object.keys(entry), ['read']);
+    assert.deepEqual(loads, ['binding', 'readback']);
+    assert.deepEqual(probes, []);
+    assert.deepEqual(await readFile(snapshotFile), before);
   });
 
 test('startup checks availability of both enrolled files without invoking a proposal read',

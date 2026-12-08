@@ -25,6 +25,7 @@ const fail=(code='MEMORY_STAGING_ADAPTER_INVALID')=>{throw error(code);};
 const clockTime=clock=>{try{const now=clock();if(!time(now))fail();return now;}catch{fail('MEMORY_STAGING_ADAPTER_CLOCK_INVALID');}};
 const credentialLike=x=>typeof x==='string'&&/^(?:sk[-_]|rk[-_]|pk[-_]|Bearer\b|Basic\b|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ[A-Za-z0-9_-]*\.)/.test(x);
 const safeKey=x=>key(x)&&!credentialLike(x);
+export {safeKey as isStagingMetadataIdentifier};
 const scopeFields=['workspaceId','domain','provider','account','collection','proposalId','proposalVersion','sourceObservedAt','snapshotDigest'];
 const contextFields=['environment','serviceId','releaseCommit'];
 const sharedFields=['workspaceId','environment','serviceId','releaseCommit','provider','account','providerObjectId'];
@@ -35,20 +36,35 @@ function validScope(scope){
   return exact(scope,scopeFields)&&[scope.workspaceId,scope.provider,scope.account,scope.proposalId].every(safeKey)&&
     ['payment','carrier'].includes(scope.domain)&&[scope.collection,scope.proposalVersion,scope.snapshotDigest].every(digest)&&time(scope.sourceObservedAt);
 }
-function metadata(raw,role,request,reader,now){
-  if(!exact(raw,role==='binding'?bindingFields:readbackFields))fail();
-  if(raw.schema!==(role==='binding'?'business-memory-synthetic-staging-binding/v1':'business-memory-synthetic-staging-readback/v1')||
-    ![raw.workspaceId,raw.serviceId,raw.provider,raw.account,raw.providerObjectId,raw.verifierRef].every(safeKey)||
-    raw.environment!=='protected_staging'||!commit(raw.releaseCommit)||!digest(raw.evidenceDigest)||
-    !time(raw.observedAt)||!time(raw.expiresAt)||raw.observedAt>now||raw.expiresAt<=now||
-    raw.expiresAt<=raw.observedAt||raw.expiresAt-raw.observedAt>MEMORY_STAGING_METADATA_TTL_MS||
-    raw.verifierRef!==reader.verifierRef)fail();
-  for(const field of contextFields)if(raw[field]!==request.context[field])fail();
-  for(const field of ['workspaceId','provider','account'])if(raw[field]!==request.scope[field])fail();
-  if(role==='binding'){if(raw.accessMode!=='read_only')fail();}
-  else for(const field of ['collection','sourceObservedAt','snapshotDigest'])if(raw[field]!==request.scope[field])fail();
-  // Strict fields, primitive validation and fixed lengths precede copying.
-  return structuredClone(raw);
+// Availability checks and proposal reads admit the same source metadata.
+// Only the latter has an exact provider/account and reviewed snapshot to match.
+export function validatedStagingSourceMetadata(raw, role, context, workspaceId, verifierRef, now) {
+  try {
+    if ((role !== 'binding' && role !== 'readback') || !time(now) || !exact(context, contextFields)) fail();
+    const fields = role === 'binding' ? bindingFields : readbackFields;
+    if (!exact(raw, fields) || Object.keys(raw).length !== fields.length) fail();
+    if (raw.schema !== 'business-memory-synthetic-staging-' + role + '/v1' ||
+        ![raw.workspaceId, raw.serviceId, raw.provider, raw.account, raw.providerObjectId, raw.verifierRef].every(safeKey) ||
+        raw.environment !== 'protected_staging' || !commit(raw.releaseCommit) || !digest(raw.evidenceDigest) ||
+        raw.workspaceId !== workspaceId || raw.verifierRef !== verifierRef ||
+        contextFields.some(field => raw[field] !== context[field])) fail();
+    if (!time(raw.observedAt) || !time(raw.expiresAt) || raw.observedAt > now || raw.expiresAt <= now ||
+        raw.expiresAt - raw.observedAt > MEMORY_STAGING_METADATA_TTL_MS) fail();
+    if (role === 'binding') {
+      if (raw.accessMode !== 'read_only') fail();
+    } else if (!digest(raw.collection) || !digest(raw.snapshotDigest) ||
+               !time(raw.sourceObservedAt) || raw.sourceObservedAt > raw.observedAt) fail();
+    return structuredClone(raw);
+  } catch {
+    fail();
+  }
+}
+function metadata(raw, role, request, reader, now) {
+  const {scope} = request;
+  const record = validatedStagingSourceMetadata(raw, role, request.context, scope.workspaceId, reader.verifierRef, now);
+  if (record.provider !== scope.provider || record.account !== scope.account) fail();
+  if (role === 'readback' && ['collection', 'sourceObservedAt', 'snapshotDigest'].some(field => record[field] !== scope[field])) fail();
+  return record;
 }
 async function readMetadata(reader,request){
   const controller=new AbortController();let timer;
