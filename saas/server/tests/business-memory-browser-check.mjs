@@ -523,11 +523,21 @@ try{
   schema:'business-memory-private-staging-snapshot/v1',...stagingContext,workspaceId,
   state:await store.get(workspaceId,{exactSnapshot:true})
  }),{mode:0o600,flag:'wx'});
- const privateFiles=[file,snapshotPath,bindingPath,readbackPath];
- async function fileDigests(){
-  return Promise.all(privateFiles.map(async name=>createHash('sha256').update(await fs.readFile(name)).digest('hex')));
+ const privateFiles={'workspace journals':file,'isolated snapshot':snapshotPath,
+  'binding observation':bindingPath,'readback observation':readbackPath};
+ async function fileDigests(files){
+  return Object.fromEntries(await Promise.all(Object.entries(files).map(async ([role,filePath])=>{
+   const digest=createHash('sha256').update(await fs.readFile(filePath)).digest('hex');
+   return [role,digest];
+  })));
  }
- const beforePrivateStart=await fileDigests();
+ async function assertFilesUnchanged(files,before,operation){
+  const after=await fileDigests(files);
+  for(const role of Object.keys(files)){
+   assert.ok(after[role]===before[role],operation+' changed '+role);
+  }
+ }
+ const beforePrivateStart=await fileDigests(privateFiles);
  const approvedSources={
   binding:{authorityId:'synthetic-binding-authority',sourceIdentity:'synthetic-binding-file',verifierRef:'config-verifier'},
   readback:{authorityId:'synthetic-readback-authority',sourceIdentity:'synthetic-readback-file',verifierRef:'source-verifier'}
@@ -540,9 +550,9 @@ try{
   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest};
  const stateBeforeStaging=await fs.readFile(file);
  await assert.rejects(privateStaging.read(stagingTokens[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
- assert.deepEqual(await fileDigests(),beforePrivateStart,'private startup and wrong-release rejection leave both journals, snapshot and evidence untouched');
+ await assertFilesUnchanged(privateFiles,beforePrivateStart,'private startup or wrong-release inspection');
  await writeObservation(readbackPath,readbackRecord);
- const beforeInspection=await fileDigests();
+ const beforeInspection=await fileDigests(privateFiles);
  const scopeDenied={code:'MEMORY_SCOPE_DENIED'};
  await assert.rejects(privateStaging.read(undefined,selection),scopeDenied,'a private read needs a signed session');
  await assert.rejects(privateStaging.read(sessions[0],selection),scopeDenied,'plain owner claims cannot authenticate');
@@ -557,7 +567,7 @@ try{
  assert.equal(Object.hasOwn(privateResult,'qualification'),false);
  assert.equal(Object.hasOwn(privateResult,'commitPermit'),false);
  assert.doesNotMatch(JSON.stringify(privateResult),/passwordHash|private-customer|sourceIdentity|providerObjectId|verifierRef|commitPermit|packsmart-store-metadata|config-verifier|source-verifier/);
- assert.deepEqual(await fileDigests(),beforeInspection,'private inspection leaves both journals, the isolated snapshot and both evidence files unchanged');
+ await assertFilesUnchanged(privateFiles,beforeInspection,'private inspection');
 
  // Pass the same reviewed payment observation through the actual one-shot process.
  const manifest={schema:'business-memory-staging-operator/v1',directory,workspaceId,
@@ -573,13 +583,16 @@ try{
  }
  const operatorInputs=[['manifest',JSON.stringify(manifest)],['session-key',stagingSessionSecret],
   ['binding-packet',packets[0]],['readback-packet',packets[1]]];
+ const commandFiles={...privateFiles};
  const handles=[];
  try{
   for(const [name,content] of operatorInputs){
    const inputPath=path.join(dir,'cli-'+name);
    await fs.writeFile(inputPath,content,{flag:'wx',mode:0o400});
    handles.push(await fs.open(inputPath,'r'));
+   commandFiles[name]=inputPath;
   }
+  const beforeCommand=await fileDigests(commandFiles);
   const command=spawnSync(process.execPath,[path.join(repoRoot,'saas/server/scripts/inspect-private-memory-staging.mjs')],{
    cwd:repoRoot,env:{PATH:process.env.PATH,NODE_ENV:'test'},encoding:'utf8',timeout:15000,maxBuffer:32768,
    input:JSON.stringify({token:stagingTokens[0],selection}),stdio:['pipe','pipe','pipe',...handles.map(handle=>handle.fd)]
@@ -588,10 +601,10 @@ try{
   assert.equal(command.status,0,'one-shot inspection should return the reviewed payment');
   assert.equal(command.stderr.length,0,'successful inspection should emit no diagnostics');
   assert.deepEqual(JSON.parse(command.stdout),privateResult,'one-shot inspection must match the private in-process result');
+  await assertFilesUnchanged(commandFiles,beforeCommand,'one-shot inspection');
  }finally{
   await Promise.all(handles.map(handle=>handle.close()));
  }
- assert.deepEqual(await fileDigests(),beforeInspection,'one-shot inspection leaves both journals, the isolated snapshot and both evidence files unchanged');
 
  // The separate local rehearsal explicitly records its own qualification.
  const stagingAdapter=createProtectedStagingReconciliationAdapter({...readers,clock:()=>resolutionAt});

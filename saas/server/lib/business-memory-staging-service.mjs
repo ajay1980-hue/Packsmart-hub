@@ -20,6 +20,11 @@ const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof v
 const hash=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 
+export function isStagingProposalSelection(input) {
+ return exact(input, ['proposalId', 'version', 'sourceObservedAt', 'snapshotDigest']) &&
+  key(input.proposalId) && digest(input.version) && time(input.sourceObservedAt) && digest(input.snapshotDigest);
+}
+
 function owner(state,session){
  if(!state||state.workspace?.id!==session.workspaceId||!Array.isArray(state.users)||!evidenceInWorkspace(state,session.workspaceId))
   fail('MEMORY_SCOPE_DENIED');
@@ -55,8 +60,7 @@ export function createMemoryStagingReadService(options){
   async read(session,input){
    if(!exact(session,['workspaceId','userId','sessionVersion'])||![session.workspaceId,session.userId].every(key)||
     !Number.isSafeInteger(session.sessionVersion)||session.sessionVersion<1)fail('MEMORY_SCOPE_DENIED');
-   if(!exact(input,['proposalId','version','sourceObservedAt','snapshotDigest'])||!key(input.proposalId)||
-    !digest(input.version)||!digest(input.snapshotDigest)||!time(input.sourceObservedAt))fail('MEMORY_RECORD_INVALID');
+   if(!isStagingProposalSelection(input))fail('MEMORY_RECORD_INVALID');
    const ownerSession=Object.freeze({...session}),selection=Object.freeze({...input}),startedAt=currentTime();
    const beforeState=await authorizedSnapshot(ownerSession);
    const admittedAt=currentTime();

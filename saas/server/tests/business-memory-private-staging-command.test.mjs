@@ -139,6 +139,22 @@ test('stdin may select a reviewed proposal but cannot override host configuratio
     'MEMORY_OPERATOR_REQUEST_INVALID');
 });
 
+test('malformed proposal selections are rejected before opening private inputs', linux, () => {
+  const selection = {proposalId: 'synthetic-proposal', version: 'c'.repeat(64),
+    sourceObservedAt: 1700000000000, snapshotDigest: 'd'.repeat(64)};
+  function check(input, expected) {
+    const result = invoke([], JSON.stringify({token: 'synthetic-owner-token', selection: input}));
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(JSON.parse(result.stderr), {error: expected});
+  }
+  for (const change of [{proposalId: 'contains spaces'}, {version: 'short'},
+    {sourceObservedAt: '1700000000000'}, {snapshotDigest: null}]) {
+    check({...selection, ...change}, 'MEMORY_OPERATOR_REQUEST_INVALID');
+  }
+  check(selection, 'MEMORY_PRIVATE_STAGING_INPUT_UNAVAILABLE');
+});
+
 test('a release pin mismatch prevents inspection', linux, async t => {
   const host = await fixture(t, config => ({...config, releaseCommit:
     (config.releaseCommit[0] === '0' ? '1' : '0') + config.releaseCommit.slice(1)}));

@@ -2,6 +2,7 @@ import {createPublicKey} from 'node:crypto';
 import {openStagingInputDescriptors} from '../lib/business-memory-private-staging-descriptors.mjs';
 import {startAuthenticatedPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
 import {verifyPrivateStagingOwner} from '../lib/business-memory-private-staging-session.mjs';
+import {isStagingProposalSelection} from '../lib/business-memory-staging-service.mjs';
 import {cleanCandidateCommit} from './business-memory-candidate-commit.mjs';
 
 const help = [
@@ -49,8 +50,7 @@ async function readRequest() {
       length += chunk.copy(bytes, length);
     }
     const request = parseJson(bytes.subarray(0, length), code);
-    if (!exact(request, ['token', 'selection']) ||
-        !exact(request.selection, ['proposalId', 'version', 'sourceObservedAt', 'snapshotDigest'])) fail(code);
+    if (!exact(request, ['token', 'selection']) || !isStagingProposalSelection(request.selection)) fail(code);
     return request;
   } catch {
     fail(code);
