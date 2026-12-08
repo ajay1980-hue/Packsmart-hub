@@ -82,8 +82,11 @@
     dismiss.addEventListener('click', function (event) {
       event.preventDefault();
       event.stopPropagation();
+      var closePanel = root.querySelector('[data-ps-close]');
+      if (closePanel) closePanel.click();
       writeHidden(true);
       applyState(true);
+      restore.focus();
     });
 
     restore.addEventListener('click', function () {

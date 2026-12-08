@@ -25,6 +25,10 @@ PostgREST projects the saved orders collection, so its records pass through the 
 
 The responder labels status as saved information, not a live carrier or inventory query. A Shopify fulfilment flag tells the shopper how the store marked the order. The reply reports dispatch only when the saved status explicitly records shipment and all supplied status fields agree. There is no ticket creation, outbound message, refund or order edit. Human-needed replies explicitly direct the customer to contact Packsmart themselves. The frontend must render replies safely and must not imply a message was delivered. Its separately managed contact link and unavailable/CORS-error fallback need storefront verification.
 
+## Local storefront check
+
+From the repository root, run `node saas/server/tests/public-support-storefront-browser-check.mjs` with Node 22 and local Playwright Chromium. The test loads the checked-in Shopify widget in desktop and mobile viewports and sends its requests to Runvara on loopback. Synthetic orders cover a fulfilled order awaiting carrier confirmation, conflicting statuses and a mismatched checkout email. The test also checks that ordinary questions omit order details and that a failed lookup offers a direct contact link. The published Shopify theme and hosted service require separate verification.
+
 ## Bounded hosted acceptance and closure (not authorized by this document)
 
 Before activation, approve the exact source commit, storefront origin, one-existing-service configuration delta, test inputs and fresh bounded bandwidth allowance. Use synthetic order evidence or separately authorized owner-controlled order details; local tests do not authorize reading or copying real customer records. Establish the closure route and operator availability first. A suggested initial trial is at most one preflight and four POSTs (generic, missing details, synthetic match, wrong-email denial), with no automatic client retry. Start closure on completion, failure, ambiguity, loss of coordination or the agreed deadline; a ten-minute deadline measured from opening-rollout submission is a conservative proposed limit, not server-enforced expiry.
