@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {createHash, generateKeyPairSync, randomBytes, sign} from 'node:crypto';
+import {copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import test, {after, before} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {createSessionToken} from '../lib/security.mjs';
+
+const sourceRepo = fileURLToPath(new URL('../../../', import.meta.url));
+const useCurrentCheckout = process.env.RUNVARA_COMMAND_TEST_CURRENT_CHECKOUT === '1';
+const linux = {skip: process.platform !== 'linux' && 'Private staging requires Linux procfs'};
+let repo, cli;
+
+function git(...args) {
+  return execFileSync('git', ['--no-optional-locks', ...args], {
+    cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: {PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'}
+  }).trim();
+}
+
+before(async () => {
+  repo = useCurrentCheckout ? sourceRepo : await mkdtemp(path.join(tmpdir(), 'runvara-cli-checkout-'));
+  cli = path.join(repo, 'saas/server/scripts/inspect-private-memory-staging.mjs');
+  if (useCurrentCheckout) return;
+  const sourceLib = path.join(sourceRepo, 'saas/server/lib');
+  const targetLib = path.join(repo, 'saas/server/lib');
+  const scripts = path.dirname(cli);
+  await mkdir(targetLib, {recursive: true});
+  await mkdir(scripts);
+  const entries = await readdir(sourceLib, {withFileTypes: true});
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith('.mjs')) {
+      await copyFile(path.join(sourceLib, entry.name), path.join(targetLib, entry.name));
+    }
+  }
+  for (const name of ['inspect-private-memory-staging.mjs', 'business-memory-candidate-commit.mjs']) {
+    await copyFile(path.join(sourceRepo, 'saas/server/scripts', name), path.join(scripts, name));
+  }
+  git('init', '--quiet');
+  git('add', '--', 'saas/server');
+  git('-c', 'user.name=Staging CLI Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgSign=false',
+    'commit', '--quiet', '-m', 'Synthetic staging CLI fixture');
+});
+
+after(async () => {
+  if (repo && !useCurrentCheckout) await rm(repo, {recursive: true, force: true});
+});
+
+function invoke(args, input, fds = []) {
+  const result = spawnSync(process.execPath, [cli, ...args], {
+    cwd: repo, env: {PATH: process.env.PATH, NODE_ENV: 'test'}, encoding: 'utf8',
+    input, stdio: ['pipe', 'pipe', 'pipe', ...fds], timeout: 15000, maxBuffer: 32768
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  return result;
+}
+
+test('command help is available without an enrolled host or any credentials', () => {
+  const result = invoke(['--help'], '');
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /inspect-private-memory-staging/);
+});
+
+async function fixture(t, configure = value => value) {
+  const root = await mkdtemp(path.join(tmpdir(), 'runvara-cli-fixture-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const directory = path.join(root, 'snapshot');
+  await mkdir(directory, {mode: 0o700});
+  const workspaceId = 'synthetic-cli-workspace', serviceId = 'synthetic-cli-service';
+  const releaseCommit = git('rev-parse', '--verify', 'HEAD^{commit}');
+  const now = Date.now();
+  const owner = {id: 'synthetic-cli-owner', role: 'owner', active: true, sessionVersion: 1, passwordChangeRequired: false};
+  const approvedSources = {};
+  const manifest = configure({schema: 'business-memory-staging-operator/v1', directory, workspaceId, serviceId,
+    releaseCommit, approvedSources});
+  // Keep the operator inputs internally consistent even in the wrong-release
+  // case, so only comparison against the running checkout can catch it.
+  const context = {workspaceId, serviceId, releaseCommit: manifest.releaseCommit, environment: 'protected_staging'};
+  const secret = randomBytes(32).toString('hex');
+  const token = createSessionToken({workspaceId, userId: owner.id, role: 'owner', email: 'owner@example.test'}, secret);
+  const selection = {proposalId: 'absent', version: 'c'.repeat(64), sourceObservedAt: now, snapshotDigest: 'd'.repeat(64)};
+  const packets = [];
+  for (const role of ['binding', 'readback']) {
+    const {publicKey, privateKey} = generateKeyPairSync('ed25519');
+    const identity = {authorityId: role + '-authority', sourceIdentity: role + '-source', verifierRef: role + '-verifier'};
+    approvedSources[role] = {...identity, publicKey: publicKey.export({format: 'der', type: 'spki'}).toString('base64')};
+    const metadata = {...context, schema: 'business-memory-synthetic-staging-' + role + '/v1',
+      provider: 'synthetic-provider', account: 'synthetic-account', providerObjectId: 'synthetic-object',
+      verifierRef: identity.verifierRef, observedAt: now, expiresAt: now + 120000,
+      evidenceDigest: (role === 'binding' ? '1' : '2').repeat(64),
+      ...(role === 'binding' ? {accessMode: 'read_only'} :
+        {sourceObservedAt: now, collection: '3'.repeat(64), snapshotDigest: selection.snapshotDigest})};
+    const payload = Buffer.from(JSON.stringify({schema: 'business-memory-staging-attestation/v1', role, ...identity, metadata}));
+    packets.push(Buffer.concat([sign(null, payload, privateKey), payload]));
+  }
+  const files = ['operator', 'fixture-session-key', 'binding', 'readback'].map(name => path.join(root, name));
+  const bytes = [JSON.stringify(manifest), secret, ...packets];
+  await Promise.all(files.map((file, i) => writeFile(file, bytes[i], {mode: 0o400})));
+  const snapshot = path.join(directory, 'snapshot.json');
+  await writeFile(snapshot, JSON.stringify({schema: 'business-memory-private-staging-snapshot/v1', ...context,
+    state: {workspace: {id: workspaceId}, users: [owner]}}), {mode: 0o400});
+  async function digests() {
+    return Promise.all([...files, snapshot].map(async file => createHash('sha256').update(await readFile(file)).digest('hex')));
+  }
+  const before = await digests();
+  return {
+    token, selection,
+    async denied(request, expected) {
+      const handles = [];
+      try {
+        for (const file of files) handles.push(await open(file, 'r'));
+        const result = invoke([], JSON.stringify(request), handles.map(handle => handle.fd));
+        assert.notEqual(result.status, 0);
+        assert.equal(result.stdout, '');
+        for (const detail of [secret, token, root, 'synthetic-private-diagnostic']) {
+          assert.equal(result.stderr.includes(detail), false, 'the command exposed private input on stderr');
+        }
+        assert.deepEqual(JSON.parse(result.stderr), {error: expected});
+      } finally {
+        await Promise.all(handles.map(handle => handle.close()));
+      }
+      assert.deepEqual(await digests(), before, 'inspection must leave all four inherited inputs and the snapshot unchanged');
+    }
+  };
+}
+
+test('signed owner reaches the missing reviewed proposal and unsigned input is denied', linux, async t => {
+  const host = await fixture(t);
+  await host.denied({token: host.token, selection: host.selection}, 'MEMORY_RECONCILIATION_CONFLICT');
+  await host.denied({token: 'synthetic-private-diagnostic', selection: host.selection}, 'MEMORY_SCOPE_DENIED');
+});
+
+test('stdin may select a reviewed proposal but cannot override host configuration', linux, async t => {
+  const host = await fixture(t);
+  await host.denied({token: host.token, selection: host.selection, directory: 'synthetic-private-diagnostic'},
+    'MEMORY_OPERATOR_REQUEST_INVALID');
+});
+
+test('a release pin mismatch prevents inspection', linux, async t => {
+  const host = await fixture(t, config => ({...config, releaseCommit:
+    (config.releaseCommit[0] === '0' ? '1' : '0') + config.releaseCommit.slice(1)}));
+  await host.denied({token: host.token, selection: host.selection}, 'MEMORY_OPERATOR_RELEASE_MISMATCH');
+});
+
+test('an invalid operator manifest is rejected without echoing its fields', linux, async t => {
+  const host = await fixture(t, config => ({...config, unexpected: 'synthetic-private-diagnostic'}));
+  await host.denied({token: host.token, selection: host.selection}, 'MEMORY_OPERATOR_MANIFEST_INVALID');
+});
+
+if (!useCurrentCheckout) {
+  test('a dirty local checkout cannot use its HEAD commit as proof of the running release', linux, async t => {
+    const host = await fixture(t);
+    const marker = path.join(repo, 'synthetic-untracked-file');
+    await writeFile(marker, 'synthetic change', {flag: 'wx'});
+    try {
+      await host.denied({token: host.token, selection: host.selection}, 'MEMORY_OPERATOR_RELEASE_MISMATCH');
+    } finally {
+      await rm(marker);
+    }
+  });
+}

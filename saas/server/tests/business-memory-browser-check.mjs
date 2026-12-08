@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {execFileSync,fork} from 'node:child_process';
+import {execFileSync,fork,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
@@ -528,13 +528,13 @@ try{
   return Promise.all(privateFiles.map(async name=>createHash('sha256').update(await fs.readFile(name)).digest('hex')));
  }
  const beforePrivateStart=await fileDigests();
+ const approvedSources={
+  binding:{authorityId:'synthetic-binding-authority',sourceIdentity:'synthetic-binding-file',verifierRef:'config-verifier'},
+  readback:{authorityId:'synthetic-readback-authority',sourceIdentity:'synthetic-readback-file',verifierRef:'source-verifier'}
+ };
  const privateStaging=await startAuthenticatedPrivateMemoryStaging({
   directory,workspaceId,serviceId:stagingContext.serviceId,releaseCommit,clock:()=>resolutionAt,stagingSessionSecret,
-  ...createStagingFileReaders({bindingPath,readbackPath,checkAvailability:true}),
-  approvedSources:{
-   binding:{authorityId:'synthetic-binding-authority',sourceIdentity:'synthetic-binding-file',verifierRef:'config-verifier'},
-   readback:{authorityId:'synthetic-readback-authority',sourceIdentity:'synthetic-readback-file',verifierRef:'source-verifier'}
-  }
+  ...createStagingFileReaders({bindingPath,readbackPath,checkAvailability:true}),approvedSources
  });
  const selection={proposalId:currentPrimary.id,version:currentPrimary.version,
   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest};
@@ -558,6 +558,40 @@ try{
  assert.equal(Object.hasOwn(privateResult,'commitPermit'),false);
  assert.doesNotMatch(JSON.stringify(privateResult),/passwordHash|private-customer|sourceIdentity|providerObjectId|verifierRef|commitPermit|packsmart-store-metadata|config-verifier|source-verifier/);
  assert.deepEqual(await fileDigests(),beforeInspection,'private inspection leaves both journals, the isolated snapshot and both evidence files unchanged');
+
+ // Pass the same reviewed payment observation through the actual one-shot process.
+ const manifest={schema:'business-memory-staging-operator/v1',directory,workspaceId,
+  serviceId:stagingContext.serviceId,releaseCommit,approvedSources:{}};
+ const packets=[];
+ for(const [role,sourcePath] of [['binding',bindingPath],['readback',readbackPath]]){
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const identity=approvedSources[role];
+  manifest.approvedSources[role]={...identity,publicKey:publicKey.export({type:'spki',format:'der'}).toString('base64')};
+  const metadata=JSON.parse(await fs.readFile(sourcePath,'utf8'));
+  const payload=Buffer.from(JSON.stringify({schema:'business-memory-staging-attestation/v1',role,...identity,metadata}));
+  packets.push(Buffer.concat([sign(null,payload,privateKey),payload]));
+ }
+ const operatorInputs=[['manifest',JSON.stringify(manifest)],['session-key',stagingSessionSecret],
+  ['binding-packet',packets[0]],['readback-packet',packets[1]]];
+ const handles=[];
+ try{
+  for(const [name,content] of operatorInputs){
+   const inputPath=path.join(dir,'cli-'+name);
+   await fs.writeFile(inputPath,content,{flag:'wx',mode:0o400});
+   handles.push(await fs.open(inputPath,'r'));
+  }
+  const command=spawnSync(process.execPath,[path.join(repoRoot,'saas/server/scripts/inspect-private-memory-staging.mjs')],{
+   cwd:repoRoot,env:{PATH:process.env.PATH,NODE_ENV:'test'},encoding:'utf8',timeout:15000,maxBuffer:32768,
+   input:JSON.stringify({token:stagingTokens[0],selection}),stdio:['pipe','pipe','pipe',...handles.map(handle=>handle.fd)]
+  });
+  assert.ifError(command.error);
+  assert.equal(command.status,0,'one-shot inspection should return the reviewed payment');
+  assert.equal(command.stderr.length,0,'successful inspection should emit no diagnostics');
+  assert.deepEqual(JSON.parse(command.stdout),privateResult,'one-shot inspection must match the private in-process result');
+ }finally{
+  await Promise.all(handles.map(handle=>handle.close()));
+ }
+ assert.deepEqual(await fileDigests(),beforeInspection,'one-shot inspection leaves both journals, the isolated snapshot and both evidence files unchanged');
 
  // The separate local rehearsal explicitly records its own qualification.
  const stagingAdapter=createProtectedStagingReconciliationAdapter({...readers,clock:()=>resolutionAt});

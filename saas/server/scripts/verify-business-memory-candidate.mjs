@@ -1,28 +1,17 @@
 // Run from any directory with the candidate's existing Node and Playwright installation.
-import {execFileSync, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {candidateRoot as repo, cleanCandidateCommit as cleanCommit} from './business-memory-candidate-commit.mjs';
 
-const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const harness = fileURLToPath(new URL('../tests/business-memory-browser-check.mjs', import.meta.url));
-const privateStagingTests = ['entry', 'store', 'session', 'signed-sources'].map(component =>
+const privateStagingTests = ['entry', 'store', 'session', 'signed-sources', 'descriptors', 'command'].map(component =>
   fileURLToPath(new URL(`../tests/business-memory-private-staging-${component}.test.mjs`, import.meta.url)));
-
-function git(...args) {
-  return execFileSync('git', ['--no-optional-locks', ...args], {cwd: repo, encoding: 'utf8'});
-}
-
-function cleanCommit() {
-  if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')) {
-    throw new Error('Candidate verification requires a clean checkout, including untracked files.');
-  }
-  return git('rev-parse', '--verify', 'HEAD^{commit}').trim();
-}
 
 function verify(label, args, commit) {
   const result = spawnSync(process.execPath, args, {
     cwd: repo,
     stdio: 'inherit',
-    env: {...process.env, RUNVARA_EXPECTED_RELEASE_COMMIT: commit}
+    env: {...process.env, RUNVARA_EXPECTED_RELEASE_COMMIT: commit, RUNVARA_COMMAND_TEST_CURRENT_CHECKOUT: '1'}
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${label} exited with ${result.signal ?? result.status}.`);

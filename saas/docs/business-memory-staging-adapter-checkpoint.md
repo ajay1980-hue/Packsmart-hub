@@ -74,6 +74,26 @@ The entry checks the retained owner, session version and proposal against a sepa
 
 Each enrolled reader implements `checkAvailable({signal})` and `read(request, {signal})`. Its availability check verifies access to its own source without a proposal or tenant selector. The entry withholds the read handle until both checks return `true` within ten seconds each. The local file fixtures check the readability and role of each private evidence file. An inspection then reads the snapshot again before and after collecting evidence. The result contains the qualification status and release identity. Commit permits and underlying observations stay private. The operator responsible for the synthetic snapshot must propagate changes to owner authority and reviewed proposals there.
 
+### One-shot operator command
+
+An authorised operator on a private Linux host can use Node 22 and Git to inspect a single reviewed payment or carrier proposal. From the candidate checkout, the launcher can invoke:
+
+```sh
+node saas/server/scripts/inspect-private-memory-staging.mjs \
+  3<"$manifest" 4<"$staging_key_file" 5<"$binding_packet" 6<"$readback_packet" <"$private_request"
+```
+
+The variables in this example are paths provided by the trusted launcher. Supply the four inherited inputs as distinct, single-link regular files, owned by the service user or root, mode `0400` or `0600`. Store them outside the dedicated snapshot directory. Pipe the private request directly when it is already available in memory.
+
+| Input | Required content |
+| --- | --- |
+| FD 3, operator manifest | UTF-8 JSON with `schema` equal to `business-memory-staging-operator/v1`, the snapshot `directory`, `workspaceId`, `serviceId`, the full `releaseCommit` and `approvedSources`. Its `binding` and `readback` entries each contain `authorityId`, `sourceIdentity`, `verifierRef` and `publicKey`. Encode each Ed25519 public key as base64 DER SubjectPublicKeyInfo. Limit 16 KiB. |
+| FD 4, staging session key | Exact UTF-8 key used by the staging session issuer, at least 32 characters and at most 4 KiB. A trailing newline is part of the key. |
+| FDs 5 and 6, signed packets | For each record, concatenate its raw 64-byte signature and the exact UTF-8 payload bytes described above. The command rereads the files when inspecting and refuses a changed packet. |
+| Standard input | One JSON object containing `token` and `selection`. The selection contains `proposalId`, `version`, `sourceObservedAt` and `snapshotDigest`. Limit 16 KiB. |
+
+The command checks the manifest against the clean Git checkout before inspection and again before printing a result. Success prints one sanitised, read-only inspection as JSON. Failure exits nonzero and prints a short error code. `--help` works without any operator inputs.
+
 The local verifier exercises both reviewed payment and carrier proposals. Run `node saas/server/scripts/verify-business-memory-candidate.mjs` from a clean candidate checkout with Node 22 and local Chromium to check admission and the signed-in two-workspace rehearsal.
 
 A hosted trial still needs a protected runtime pinned to this release, isolated staging storage, an authenticated caller and two independently authorized read-only metadata capabilities. Reader identities and synthetic fixture results alone do not establish hosted access. To remove this private entry, return to `37e4357` on the candidate branch. This increment only reads the supplied snapshot and requires no audit or journal conversion.
