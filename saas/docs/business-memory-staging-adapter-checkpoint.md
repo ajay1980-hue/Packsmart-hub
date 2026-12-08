@@ -33,3 +33,15 @@ No provider call, credential read, public route, dependency, schema migration, R
 ## Resume point
 
 The next safe stage is an approved staging-only reader composition using two existing authenticated read-only metadata capabilities and an exact staging service/release identity. Before enabling any reachable service, add a bound for the process-lifetime adapter reference registry and verify reader cancellation/timeout behavior. Production activation, database migration, live provider effects and customer traffic remain separately gated.
+
+## 8 December candidate handoff
+
+Commit `130a98b` replaced strong registry references with weak references and covered cancellation on reader timeout. The next candidate builds on the dispatch booking fix in `00279df` and changes local verification only.
+
+From the clean candidate checkout, use Node 22 to run `node saas/server/scripts/verify-business-memory-candidate.mjs` with the installed Playwright Chromium. If needed, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to the existing local Chromium binary. The runner pins the full Git commit. The two signed-in synthetic workspaces use separate service-binding and source-readback files during the payment rehearsal. Changing the release on the readback must leave both journals byte-identical. Matching evidence must show the candidate commit in the Command Centre, including after restart.
+
+The carrier acceptance case uses the same two-reader interface. Reconciliation of a disputed Parcel2Go booking can be recorded without completing dispatch. Only capturing the matching handover evidence can complete it. Run `node --test saas/server/tests/business-memory-staging-{file-readers,carrier-acceptance}.test.mjs` in Bash to check the file readers and carrier flow.
+
+The hosted gate still needs an identified, access-controlled staging service on this candidate commit, plus two independently authenticated, read-only observations for its synthetic workspace and source account. A service name alone cannot establish those facts.
+
+To undo this verification increment, return to `00279df` on the isolated branch. It uses the same application and journal formats. If also reverting the earlier dispatch fix, close the improvement queue first, retain the full workspace snapshot including its audit, and run `node saas/server/tests/business-memory-dispatch-rollback.mjs` from this candidate on synthetic state before proceeding. At `5abb1d6`, a booking-time correction can incorrectly appear complete. Keep the queue closed and verify the current handover independently before relying on that older view.

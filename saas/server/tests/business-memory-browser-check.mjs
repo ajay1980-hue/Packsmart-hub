@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {fork} from 'node:child_process';
+import {execFileSync,fork} from 'node:child_process';
 import {once} from 'node:events';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {createStore,seedWorkspaceState} from '../lib/store.mjs';
@@ -16,6 +16,14 @@ import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrie
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
 import {createProtectedStagingReconciliationAdapter} from '../lib/business-memory-reconciliation-staging-adapter.mjs';
 import {createMemoryStagingReadService} from '../lib/business-memory-staging-service.mjs';
+import {createStagingFileReaders} from './business-memory-staging-file-readers.mjs';
+
+const repoRoot=fileURLToPath(new URL('../../../',import.meta.url));
+const releaseCommit=execFileSync('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:repoRoot,encoding:'utf8'}).trim();
+assert.match(releaseCommit,/^[a-f0-9]{40}$/);
+if(process.env.RUNVARA_EXPECTED_RELEASE_COMMIT!==undefined){
+ assert.equal(releaseCommit,process.env.RUNVARA_EXPECTED_RELEASE_COMMIT,'checkout differs from the candidate selected for acceptance');
+}
 
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'memory-browser-'));
 const file=path.join(dir,'state.json'),secret=randomBytes(32).toString('hex'),now=Date.now();
@@ -75,14 +83,15 @@ async function assertStagingInformation(view,proposalId,qualified){
  const text=await status.textContent();
  if(qualified){
   assert.equal(proposal.resolutionQualification,'synthetic_protected_staging');
-  assert.equal(proposal.resolutionReleaseCommit,'3'.repeat(40));
+  assert.equal(proposal.resolutionReleaseCommit,releaseCommit);
   assert.match(text,/Recorded: Protected-staging metadata qualified/);
-  assert.match(text,/release 333333333333/);
+  assert.ok(text.includes('release '+releaseCommit.slice(0,12)));
   assert.match(text,/synthetic, read-only evidence; not production authority/);
  }else{
   assert.equal(proposal.resolutionQualification,undefined);
   assert.match(text,/Protected-staging qualification: unverified/);
-  assert.doesNotMatch(text,/333333333333|metadata qualified/);
+  assert.equal(proposal.resolutionReleaseCommit,undefined);
+  assert.doesNotMatch(text,/release [a-f0-9]{12}|metadata qualified/);
  }
  assert.equal(await status.locator('button,input,select,a').count(),0,'qualification status is informational only');
  assert.equal(await item.locator('button').count(),0,'resolved or reviewed proposal cannot execute a staging action');
@@ -480,31 +489,33 @@ try{
   domain:currentPrimary.domain,provider:currentPrimary.provider,account:currentPrimary.account,collection:currentPrimary.collection,
   proposalId:currentPrimary.id,proposalVersion:currentPrimary.version,sourceObservedAt:resolutionSource.sourceObservedAt,
   snapshotDigest:resolutionSource.snapshotDigest,covered:currentPrimary.resolutionCoverage});
- const stagingCommon={workspaceId:sessions[0].workspaceId,environment:'protected_staging',serviceId:'packsmart-ops-staging',
-  releaseCommit:'3'.repeat(40),provider:currentPrimary.provider,account:currentPrimary.account,providerObjectId:'packsmart-store-metadata'};
- const adapterReads=[];
- const stagingContext=Object.freeze({environment:stagingCommon.environment,serviceId:stagingCommon.serviceId,releaseCommit:stagingCommon.releaseCommit});
- const stagingAdapter=createProtectedStagingReconciliationAdapter({clock:()=>resolutionAt,
-  bindingReader:{authorityId:'synthetic-config-authority',sourceIdentity:'synthetic-config-source',verifierRef:'config-verifier',accessMode:'read_only',
-   read:async({context,scope})=>{
-    adapterReads.push('binding');assert.equal(context.serviceId,stagingCommon.serviceId);assert.equal(scope.workspaceId,sessions[0].workspaceId);
-    assert.ok(Object.isFrozen(context)&&Object.isFrozen(scope));
-    return {schema:'business-memory-synthetic-staging-binding/v1',...stagingCommon,
-     accessMode:'read_only',observedAt:resolutionAt-1,expiresAt:resolutionAt+60000,verifierRef:'config-verifier',evidenceDigest:'a'.repeat(64)};
-   }},
-  readbackReader:{authorityId:'synthetic-source-authority',sourceIdentity:'synthetic-source-reader',verifierRef:'source-verifier',accessMode:'read_only',
-   read:async({context,scope})=>{
-    adapterReads.push('readback');assert.equal(context.releaseCommit,stagingCommon.releaseCommit);assert.equal(scope.workspaceId,sessions[0].workspaceId);
-    assert.ok(Object.isFrozen(context)&&Object.isFrozen(scope));
-    return {schema:'business-memory-synthetic-staging-readback/v1',...stagingCommon,
-     collection:currentPrimary.collection,sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest,
-     observedAt:resolutionAt,expiresAt:resolutionAt+60000,verifierRef:'source-verifier',evidenceDigest:'b'.repeat(64)};
-   }}
- });
+ const stagingContext=Object.freeze({environment:'protected_staging',serviceId:'sample-staging-rehearsal',releaseCommit});
+ const stagingIdentity={...stagingContext,workspaceId:sessions[0].workspaceId,provider:currentPrimary.provider,
+  account:currentPrimary.account,providerObjectId:'packsmart-store-metadata'};
+ const bindingPath=path.join(dir,'service-binding.json'),readbackPath=path.join(dir,'payment-readback.json');
+ const evidenceDigest=record=>createHash('sha256').update(JSON.stringify(record)).digest('hex');
+ const bindingRecord={schema:'business-memory-synthetic-staging-binding/v1',...stagingIdentity,accessMode:'read_only',
+  observedAt:resolutionAt-1,expiresAt:resolutionAt+60000,verifierRef:'config-verifier'};
+ const readbackRecord={schema:'business-memory-synthetic-staging-readback/v1',...stagingIdentity,
+  collection:currentPrimary.collection,sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest,
+  observedAt:resolutionAt,expiresAt:resolutionAt+60000,verifierRef:'source-verifier'};
+ async function writeObservation(destination,record){
+  await fs.writeFile(destination,JSON.stringify({...record,evidenceDigest:evidenceDigest(record)}),{mode:0o600});
+ }
+ await writeObservation(bindingPath,bindingRecord);
+ const differentRelease=(releaseCommit[0]==='0'?'1':'0')+releaseCommit.slice(1);
+ await writeObservation(readbackPath,{...readbackRecord,releaseCommit:differentRelease});
+ const stagingAdapter=createProtectedStagingReconciliationAdapter({
+  ...createStagingFileReaders({bindingPath,readbackPath}),clock:()=>resolutionAt});
  const stagingService=createMemoryStagingReadService({context:stagingContext,store,adapter:stagingAdapter,clock:()=>resolutionAt});
- const staged=await stagingService.read(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
-  sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest});
- assert.deepEqual(adapterReads.sort(),['binding','readback'],'distinct injected read-only readers each run once');
+ const selection={proposalId:currentPrimary.id,version:currentPrimary.version,
+  sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest};
+ const stateBeforeStaging=await fs.readFile(file);
+ await assert.rejects(stagingService.read(sessions[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
+ assert.deepEqual(await fs.readFile(file),stateBeforeStaging,'mismatched release leaves both workspace journals unchanged');
+ await writeObservation(readbackPath,readbackRecord);
+ const staged=await stagingService.read(sessions[0],selection);
+ assert.deepEqual(await fs.readFile(file),stateBeforeStaging,'preparation alone leaves both workspace journals unchanged');
  assert.ok(staged.qualification);assert.ok(staged.commitPermit);
  assert.equal(staged.status,'prepared');assert.equal(staged.productionReady,false);assert.equal(staged.externalWrites,false);
  assert.equal(await memory.recordSyntheticReconciliation(sessions[0],{proposalId:currentPrimary.id,version:currentPrimary.version,
@@ -556,6 +567,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/correct-rule'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/correct-rule')));
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
+ console.log('Synthetic staging metadata matched checkout commit '+releaseCommit+' before and after restart; mismatched release rejected with both workspaces unchanged.');
  console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; owner-visible conflicting-current-booking check with proof and a fresh prompt after prior acknowledgement, exact duplicate quiet after review/restart, replacement evidence reprompt, old-booking scan rejection and current-label-only completion with separate actual scan/read timestamps; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
