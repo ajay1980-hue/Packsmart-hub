@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { once } from 'node:events';
 import { createPacksmartServer } from '../server.mjs';
+import { supportOrderProjection } from '../lib/customer-support.mjs';
 
 const origin = 'https://packsmartsolutions.com';
 const emailHash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -12,13 +13,17 @@ async function fixture(t, mode='normal', options={}) {
   const reads=[];
   t.mock.method(console,'error',()=>{});
   const states={
-    'packsmart-solutions':{orders:[{provider:'shopify',name:'#1001',financialStatus:'PAID',fulfillmentStatus:'UNFULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test')}]},
+    'packsmart-solutions':{orders:[
+      {provider:'shopify',name:'#1001',financialStatus:'PAID',fulfillmentStatus:'UNFULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test')},
+      {provider:'shopify',name:'#1002',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test'),
+        labelPurchased:true,trackingNumber:'SYN-LABEL-2',statusPageUrl:origin+'/orders/SYN-1002'}
+    ]},
     'other-tenant':{orders:[{provider:'shopify',name:'#9999',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',customerEmailHash:emailHash('other-buyer@example.test'),statusPageUrl:'https://other.example.test/private-tracking'}]}
   };
   const before=structuredClone(states);
   const store={provider:options.enabled?'supabase':'file',ping:async()=>true,
     get:async()=>assert.fail('Support must not hydrate a workspace'),
-    getPublicSupportOrders:async id=>{reads.push(id);if(options.readError)throw new Error('private-read-error-sentinel');return structuredClone(states[id]?.orders||[]);},
+    getPublicSupportOrders:async id=>{reads.push(id);if(options.readError)throw new Error('private-read-error-sentinel');return supportOrderProjection(states[id]?.orders||[]);},
     save:async()=>assert.fail('Support must not save'),integrityCheck:async()=>assert.fail('Quiet support must not repair'),
     listWorkspaceIds:async()=>assert.fail('Quiet support must not schedule'),claimAgentJobs:async()=>assert.fail('Quiet support must not claim')};
   const server=createPacksmartServer({NODE_ENV:'test',RUNVARA_STARTUP_MODE:mode,SESSION_SECRET:'synthetic-support-secret-over-thirty-two-characters',
@@ -54,7 +59,21 @@ test('public support returns corrected saved status without writes or provider c
   assert.equal(response.status,200);
   assert.equal(response.headers['access-control-allow-origin'],origin);
   assert.equal(response.body.matchedOrder,true);
-  assert.match(response.body.reply,/\*\*not yet dispatched\*\*/);
+  assert.match(response.body.reply,/\*\*marked unfulfilled in Shopify\*\*/);
+  assert.match(response.body.reply,/Carrier collection is unconfirmed in this record\./);
+  assert.deepEqual(f.reads,['packsmart-solutions']);
+});
+
+test('a paid and fulfilled Shopify order with a label leaves carrier collection unconfirmed',async t=>{
+  const f=await fixture(t);
+  const response=await f.request({message:'Has my order shipped?',orderNumber:'#1002',email:'packsmart-buyer@example.test',workspaceId:'other-tenant'});
+  assert.equal(response.status,200);
+  assert.equal(response.body.matchedOrder,true);
+  assert.equal(response.body.source,'saved_order');
+  assert.match(response.body.reply,/\*\*marked fulfilled in Shopify\*\*/);
+  assert.match(response.body.reply,/Carrier collection is unconfirmed in this record\./);
+  assert.ok(response.body.reply.includes(origin+'/orders/SYN-1002'));
+  assert.doesNotMatch(response.body.reply,/dispatched|on its way|SYN-LABEL-2|private-tracking/i);
   assert.deepEqual(f.reads,['packsmart-solutions']);
 });
 
@@ -86,7 +105,7 @@ test('enabled quiet support admits only the endpoint and keeps workers and other
   assert.deepEqual(f.reads,[]);
   const result=await f.request({message:'Where is my order?',orderNumber:'#1001',email:'packsmart-buyer@example.test',workspaceId:'other-tenant'});
   assert.equal(result.status,200);assert.equal(result.body.source,'saved_order');
-  assert.match(result.body.reply,/not a live carrier check/);
+  assert.match(result.body.reply,/Carrier collection is unconfirmed in this record\./);
   assert.equal(result.headers['cache-control'],'no-store');assert.equal(result.headers['set-cookie'],undefined);
   for(const path of ['/api/bootstrap','/api/auth/login','/api/maintenance/commerce','/api/actions','/api/integrations/shopify/sync','/api/marketing/providers/runway/test','/api/webhooks/stripe','/api/public/support/']){
     assert.equal((await f.request({}, {path})).status,503,path);

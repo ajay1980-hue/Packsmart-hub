@@ -77,25 +77,32 @@ function orderRefs(order){
     .map(normalizeOrderRef).filter(Boolean);
 }
 
+// Shopify fulfilment and shipment codes can coexist in the saved status aliases.
+// A fulfilment code on its own reports only what the shop recorded.
+const orderStatusGroups = [
+  {fulfilment:['fulfilled'], fulfilmentLabel:'marked fulfilled in Shopify', explicit:['shipped','in_transit'], label:'dispatched'},
+  {fulfilment:['partial','partially_fulfilled'], fulfilmentLabel:'marked partially fulfilled in Shopify', explicit:['partially_shipped','partially_dispatched'], label:'partially dispatched'},
+  {fulfilment:['unfulfilled'], fulfilmentLabel:'marked unfulfilled in Shopify', explicit:['unshipped'], label:'not yet dispatched'},
+  {fulfilment:[], explicit:['delivered'], label:'delivered'},
+  {fulfilment:[], explicit:['cancelled','canceled'], label:'cancelled'}
+];
+
 function orderStatus(order){
   const aliases=['fulfillmentStatus','fulfilmentStatus','displayFulfillmentStatus'];
   const statuses=[];
   for(const key of aliases){
     const raw=order?.[key];
     if(raw===undefined||raw===null||raw==='')continue;
-    if(typeof raw!=='string'||raw.length>80)return 'not yet confirmed';
+    if(typeof raw!=='string'||raw.length>80)return null;
     const value=raw.trim().toLowerCase().replace(/[\s-]+/g,'_');
-    if(!value)continue;
-    // Compare every provided alias by exact status semantics, never financial state.
-    const status=value==='delivered'?'delivered'
-      :['fulfilled','shipped','in_transit'].includes(value)?'dispatched'
-      :['partial','partially_fulfilled','partially_shipped','partially_dispatched'].includes(value)?'partially dispatched'
-      :['cancelled','canceled'].includes(value)?'cancelled'
-      :['unfulfilled','unshipped'].includes(value)?'not yet dispatched':null;
-    if(!status)return 'not yet confirmed';
-    statuses.push(status);
+    if(value)statuses.push(value);
   }
-  return statuses.length&&new Set(statuses).size===1?statuses[0]:'not yet confirmed';
+  if(!statuses.length)return null;
+  const group=orderStatusGroups.find(({fulfilment,explicit})=>
+    statuses.every(value=>fulfilment.includes(value)||explicit.includes(value)));
+  if(!group)return null;
+  const fulfilmentOnly=statuses.every(value=>group.fulfilment.includes(value));
+  return {label:fulfilmentOnly?group.fulfilmentLabel:group.label,fulfilmentOnly};
 }
 
 export function findCustomerOrder(orders,{orderNumber,email}={}){
@@ -122,8 +129,10 @@ export function buildSupportReply(state,input={}){
     const order=findCustomerOrder(state?.orders,{orderNumber,email});
     if(!order)return {intent,reply:"I couldn't safely match that order number and email. Please contact Packsmart through the store's contact page. This chat has not sent a message to the team.",needsHuman:true,needsOrderDetails:false};
     const status=orderStatus(order);
-    let reply=`The saved status for order ${normalizeOrderRef(order.name||orderNumber)} is **${status}**. This is not a live carrier check and may have changed.`;
-    const uncertain=status==='not yet confirmed';
+    let reply=`The saved status for order ${normalizeOrderRef(order.name||orderNumber)} is **${status?.label??'not yet confirmed'}**.`;
+    if(status?.fulfilmentOnly)reply+=' Carrier collection is unconfirmed in this record.';
+    reply+=' This is not a live carrier check and may have changed.';
+    const uncertain=status===null;
     if(uncertain)reply+=" Contact Packsmart through the store's contact page to confirm. This chat has not sent a message to the team.";
     const tracking=safeTrackingUrl(order.statusPageUrl);
     if(tracking)reply+=` For updates, open your store order-status page: ${tracking}`;

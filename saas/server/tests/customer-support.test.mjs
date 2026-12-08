@@ -9,12 +9,12 @@ const order = { provider:'shopify', name:'#1001', customerEmailHash:hash(email),
 const input = { message:'Where is my order?', orderNumber:'#1001', email };
 
 for (const [value, expected] of [
-  ['UNFULFILLED','not yet dispatched'], ['unfulfilled','not yet dispatched'],
+  ['UNFULFILLED','marked unfulfilled in Shopify'], ['unfulfilled','marked unfulfilled in Shopify'],
   ['UNSHIPPED','not yet dispatched'],
-  ['PARTIAL','partially dispatched'], ['PARTIALLY_FULFILLED','partially dispatched'],
-  ['partially fulfilled','partially dispatched'], ['partially-fulfilled','partially dispatched'],
+  ['PARTIAL','marked partially fulfilled in Shopify'], ['PARTIALLY_FULFILLED','marked partially fulfilled in Shopify'],
+  ['partially fulfilled','marked partially fulfilled in Shopify'], ['partially-fulfilled','marked partially fulfilled in Shopify'],
   ['PARTIALLY_SHIPPED','partially dispatched'], ['PARTIALLY_DISPATCHED','partially dispatched'],
-  ['FULFILLED','dispatched'], [' fulfilled ','dispatched'], ['SHIPPED','dispatched'],
+  ['FULFILLED','marked fulfilled in Shopify'], [' fulfilled ','marked fulfilled in Shopify'], ['SHIPPED','dispatched'],
   ['IN_TRANSIT','dispatched'], ['in transit','dispatched'], ['DELIVERED','delivered'],
   ['CANCELLED','cancelled'], ['CANCELED','cancelled'],
   ['UNKNOWN','not yet confirmed'], ['NOT_DELIVERED','not yet confirmed'],
@@ -26,12 +26,16 @@ for (const [value, expected] of [
   const response = buildSupportReply(state,input);
   assert.equal(response.matchedOrder,true);
   assert.ok(response.reply.includes(`**${expected}**`),response.reply);
+  if (expected.endsWith('in Shopify')) {
+    assert.match(response.reply,/Carrier collection is unconfirmed in this record\./);
+    assert.doesNotMatch(response.reply,/dispatched|on its way/i);
+  }
   assert.deepEqual(state,before);
 });
 
 test('customer support retains alternate saved status fields and safe missing-status fallback', () => {
   for (const field of ['fulfilmentStatus','displayFulfillmentStatus']) {
-    assert.match(buildSupportReply({orders:[{...order,[field]:'PARTIALLY_FULFILLED'}]},input).reply,/\*\*partially dispatched\*\*/);
+    assert.match(buildSupportReply({orders:[{...order,[field]:'PARTIALLY_FULFILLED'}]},input).reply,/\*\*marked partially fulfilled in Shopify\*\*/);
   }
   assert.match(buildSupportReply({orders:[order]},input).reply,/\*\*not yet confirmed\*\*/);
   assert.match(buildSupportReply({orders:[{...order,financialStatus:'UNPAID'}]},input).reply,/\*\*not yet confirmed\*\*/);
