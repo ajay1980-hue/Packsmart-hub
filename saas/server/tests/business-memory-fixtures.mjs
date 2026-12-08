@@ -1,3 +1,8 @@
+import {createStore, seedWorkspaceState} from '../lib/store.mjs';
+import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
+import {issueSyntheticPaymentReceiptBatch, inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
+import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
+
 // Synthetic fixtures only. No production IDs or customer details.
 export function retainedOrder(id='one',extra={}){
  return {id,externalId:id,provider:'shopify',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',
@@ -49,4 +54,38 @@ export function carrierReceiptFixture(workspaceId,now,{old=false,capturedAt=now}
   booking:{orderRef:'SAMPLE-PARCEL',booking,bookedAt:now-(old?9000:8000),trackingRef,status:'active'},
   events:[{id:old?'old-scan-receipt':'current-scan-receipt',workspaceId,provider,account,orderRef:'SAMPLE-PARCEL',booking,trackingRef,
    observedAt:now-(old?7000:6000),stage:'drop_off_scanned',proofRef:old?'synthetic-old-scan-proof':'synthetic-current-scan-proof'}]};
+}
+
+export async function reviewedReconciliationFixture({journal, session, observedAt, correctedAt}) {
+  const {workspaceId} = session;
+  const env = {NODE_ENV: 'test', SAAS_STATE_FILE: journal};
+  const store = createStore(env);
+  const memory = createLocalBusinessMemory({store, env, schedulerEnabled: false, agentOpsEnabled: false});
+  const state = seedWorkspaceState({}, {workspaceId, userId: session.userId, email: 'owner@example.test', passwordHash: 'fixture'});
+  await store.save(workspaceId, state);
+  const {promise, label, labelNew} = memoryFixtures(workspaceId, observedAt);
+  for (const entry of [promise, label, labelNew]) await memory.append(session, entry, observedAt);
+  const {paid, refund, batch} = paymentReceiptFixtures(workspaceId, observedAt);
+  const cancelled = carrierReceiptFixture(workspaceId, observedAt);
+  cancelled.booking.status = 'cancelled';
+  await memory.captureSyntheticSourceEvidence(session, {
+    payment: issueSyntheticPaymentReceiptBatch(batch([paid, refund])),
+    carrier: {receipt: createSyntheticMemoryCarrierReceipt(cancelled), subject: 'dispatch-one',
+      provider: cancelled.provider, account: cancelled.account, trackingRef: cancelled.booking.trackingRef}
+  }, observedAt);
+  for (const domain of ['payment', 'carrier']) {
+    const candidate = (await memory.read(session, observedAt)).reconciliation.candidates.find(item => item.domain === domain);
+    await memory.proposeReconciliation(session, {sourceId: candidate.sourceId, version: candidate.version}, observedAt);
+    const proposal = (await memory.read(session, observedAt)).reconciliation.items.find(item => item.domain === domain);
+    await memory.reviewReconciliation(session, {proposalId: proposal.id, version: proposal.version}, observedAt);
+  }
+  const correctedPayment = issueSyntheticPaymentReceiptBatch(batch([paid], correctedAt));
+  const correctedBooking = carrierReceiptFixture(workspaceId, observedAt, {capturedAt: correctedAt});
+  correctedBooking.events[0].observedAt = correctedAt - 1;
+  const correctedCarrier = createSyntheticMemoryCarrierReceipt(correctedBooking);
+  const digests = {payment: inspectSyntheticPaymentReceipts(workspaceId, correctedPayment, correctedAt).snapshotDigest,
+    carrier: correctedCarrier.reference};
+  const {businessMemory} = await store.get(workspaceId);
+  const proposals = (await memory.read(session, observedAt)).reconciliation.items;
+  return {businessMemory, proposals, digests};
 }

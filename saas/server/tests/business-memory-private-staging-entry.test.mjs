@@ -6,11 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {startPrivateMemoryStaging, startAuthenticatedPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
 import {createSessionToken} from '../lib/security.mjs';
-import {createStore, seedWorkspaceState} from '../lib/store.mjs';
-import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
-import {issueSyntheticPaymentReceiptBatch, inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
-import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrier-source.mjs';
-import {carrierReceiptFixture, memoryFixtures, paymentReceiptFixtures} from './business-memory-fixtures.mjs';
+import {reviewedReconciliationFixture} from './business-memory-fixtures.mjs';
 import {createStagingFileReaders} from './business-memory-staging-file-readers.mjs';
 
 const observedAt = Date.UTC(2026, 11, 8, 12);
@@ -238,43 +234,12 @@ test('private staging rejects a source that reports available only after its sta
     assert.deepEqual(calls, []);
   });
 
-async function reviewedProposals(t) {
-  const directory = await temporaryDirectory(t);
-  const env = {NODE_ENV: 'test', SAAS_STATE_FILE: path.join(directory, 'rehearsal.json')};
-  const store = createStore(env);
-  const memory = createLocalBusinessMemory({store, env, schedulerEnabled: false, agentOpsEnabled: false});
-  const state = seedWorkspaceState({}, {workspaceId, userId: session.userId, email: 'owner@example.test', passwordHash: 'fixture'});
-  await store.save(workspaceId, state);
-  const {promise, label, labelNew} = memoryFixtures(workspaceId, observedAt);
-  for (const entry of [promise, label, labelNew]) await memory.append(session, entry, observedAt);
-  const {paid, refund, batch} = paymentReceiptFixtures(workspaceId, observedAt);
-  const cancelled = carrierReceiptFixture(workspaceId, observedAt);
-  cancelled.booking.status = 'cancelled';
-  await memory.captureSyntheticSourceEvidence(session, {
-    payment: issueSyntheticPaymentReceiptBatch(batch([paid, refund])),
-    carrier: {receipt: createSyntheticMemoryCarrierReceipt(cancelled), subject: 'dispatch-one',
-      provider: cancelled.provider, account: cancelled.account, trackingRef: cancelled.booking.trackingRef}
-  }, observedAt);
-  for (const domain of ['payment', 'carrier']) {
-    const candidate = (await memory.read(session, observedAt)).reconciliation.candidates.find(item => item.domain === domain);
-    await memory.proposeReconciliation(session, {sourceId: candidate.sourceId, version: candidate.version}, observedAt);
-    const proposal = (await memory.read(session, observedAt)).reconciliation.items.find(item => item.domain === domain);
-    await memory.reviewReconciliation(session, {proposalId: proposal.id, version: proposal.version}, observedAt);
-  }
-  const correctedPayment = issueSyntheticPaymentReceiptBatch(batch([paid], correctedAt));
-  const correctedCarrier = createSyntheticMemoryCarrierReceipt(carrierReceiptFixture(workspaceId, observedAt, {capturedAt: correctedAt}));
-  const digests = {payment: inspectSyntheticPaymentReceipts(workspaceId, correctedPayment, correctedAt).snapshotDigest,
-    carrier: correctedCarrier.reference};
-  const {businessMemory} = await store.get(workspaceId);
-  const proposals = (await memory.read(session, observedAt)).reconciliation.items;
-  assert.equal(proposals.length, 2);
-  return {businessMemory, proposals, digests};
-}
-
 test('private staging prepares both reviewed domains for the retained owner and returns only read-only inspection',
   {skip: process.platform !== 'linux' && 'Private staging snapshots require Linux procfs'}, async t => {
   const {options, calls, paths, snapshotFile, owner, publishSnapshot} = await fixture(t);
-  const {businessMemory, proposals, digests} = await reviewedProposals(t);
+  const journal = path.join(await temporaryDirectory(t), 'rehearsal.json');
+  const {businessMemory, proposals, digests} = await reviewedReconciliationFixture({journal, session, observedAt, correctedAt});
+  assert.equal(proposals.length, 2);
   const state = {workspace: {id: workspaceId}, users: [owner], businessMemory};
   await publishSnapshot(state);
   const before = await readFile(snapshotFile);
@@ -306,6 +271,7 @@ test('private staging prepares both reviewed domains for the retained owner and 
     assert.deepEqual(calls, ['binding', 'readback']);
     assert.equal(prepared.status, 'prepared');
     assert.equal(prepared.inspection.status, 'verified');
+    assert.equal(prepared.inspection.domain, proposal.domain);
     assert.equal(prepared.inspection.releaseCommit, context.releaseCommit);
     assert.equal(prepared.productionReady, false);
     assert.equal(prepared.externalWrites, false);

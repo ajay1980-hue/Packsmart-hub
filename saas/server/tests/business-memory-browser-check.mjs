@@ -561,6 +561,7 @@ try{
  const privateResult=await privateStaging.read(stagingTokens[0],selection);
  assert.equal(privateResult.status,'prepared');
  assert.equal(privateResult.inspection.status,'verified');
+ assert.equal(privateResult.inspection.domain,'payment');
  assert.equal(privateResult.inspection.releaseCommit,releaseCommit);
  assert.equal(privateResult.productionReady,false);
  assert.equal(privateResult.externalWrites,false);

@@ -6,6 +6,7 @@ import {candidateRoot as repo, cleanCandidateCommit as cleanCommit} from './busi
 const harness = fileURLToPath(new URL('../tests/business-memory-browser-check.mjs', import.meta.url));
 const privateStagingTests = ['entry', 'store', 'session', 'signed-sources', 'descriptors', 'command'].map(component =>
   fileURLToPath(new URL(`../tests/business-memory-private-staging-${component}.test.mjs`, import.meta.url)));
+const carrierAcceptance = fileURLToPath(new URL('../tests/business-memory-staging-carrier-acceptance.test.mjs', import.meta.url));
 
 function verify(label, args, commit) {
   const result = spawnSync(process.execPath, args, {
@@ -26,7 +27,7 @@ try {
   }
 
   console.log(`Verifying private staging and signed-in business memory on local candidate ${commit}`);
-  verify('Private staging admission', ['--test', ...privateStagingTests], commit);
+  verify('Private staging and carrier handover', ['--test', ...privateStagingTests, carrierAcceptance], commit);
   verify('Signed-in rehearsal', [harness], commit);
   console.log(`PASS ${commit} — private staging admission, local Command Centre, two synthetic workspaces, fixture metadata.`);
 } catch (error) {

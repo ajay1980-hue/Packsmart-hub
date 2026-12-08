@@ -85,7 +85,7 @@ export function createMemoryStagingReadService(options){
    assertProtectedStagingCommitPermit(prepared.commitPermit,{qualification:prepared.qualification,scope});
    return Object.freeze({schema:'business-memory-staging-preparation/v1',status:'prepared',
     qualification:prepared.qualification,commitPermit:prepared.commitPermit,
-    inspection:Object.freeze({schema:inspection.schema,status:inspection.status,reason:inspection.reason,qualification:inspection.qualification,
+    inspection:Object.freeze({schema:inspection.schema,status:inspection.status,domain:scope.domain,reason:inspection.reason,qualification:inspection.qualification,
      liveBinding:inspection.liveBinding,serviceId:inspection.serviceId,releaseCommit:inspection.releaseCommit,
      productionReady:false,externalWrites:false}),productionReady:false,externalWrites:false});
   }

@@ -94,6 +94,8 @@ The variables in this example are paths provided by the trusted launcher. Supply
 
 The command checks the manifest against the clean Git checkout before inspection and again before printing a result. Success prints one sanitised, read-only inspection as JSON. Failure exits nonzero and prints a short error code. `--help` works without any operator inputs.
 
+The result identifies the reviewed proposal in `inspection.domain` as `payment` or `carrier`. Runvara takes this field from the verified workspace proposal. A carrier inspection leaves dispatch pending until a matching handover is recorded through the existing dispatch workflow.
+
 The local verifier exercises both reviewed payment and carrier proposals. Run `node saas/server/scripts/verify-business-memory-candidate.mjs` from a clean candidate checkout with Node 22 and local Chromium to check admission and the signed-in two-workspace rehearsal.
 
 A hosted trial still needs a protected runtime pinned to this release, isolated staging storage, an authenticated caller and two independently authorized read-only metadata capabilities. Reader identities and synthetic fixture results alone do not establish hosted access. To remove this private entry, return to `37e4357` on the candidate branch. This increment only reads the supplied snapshot and requires no audit or journal conversion.

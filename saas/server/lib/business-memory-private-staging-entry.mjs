@@ -94,9 +94,9 @@ export async function startPrivateMemoryStaging(options) {
       const {status, inspection} = await service.read(session, selection);
       // The lower-level service also issues commit capabilities. The private
       // inspection caller gets only display metadata and cannot record a decision.
-      const {schema, status: evidenceStatus, reason, qualification, liveBinding, serviceId, releaseCommit} = inspection;
+      const {schema, status: evidenceStatus, domain, reason, qualification, liveBinding, serviceId, releaseCommit} = inspection;
       const publicInspection = Object.freeze({
-        schema, status: evidenceStatus, reason, qualification, liveBinding, serviceId, releaseCommit,
+        schema, status: evidenceStatus, domain, reason, qualification, liveBinding, serviceId, releaseCommit,
         productionReady: false, externalWrites: false
       });
       return Object.freeze({status, inspection: publicInspection, productionReady: false, externalWrites: false});
