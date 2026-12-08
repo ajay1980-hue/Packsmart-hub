@@ -1,4 +1,5 @@
 import {openPrivateStagingStore} from './business-memory-private-staging-store.mjs';
+import {assertStagingSessionConfig, createPrivateStagingSessionReader} from './business-memory-private-staging-session.mjs';
 import {createProtectedStagingReconciliationAdapter} from './business-memory-reconciliation-staging-adapter.mjs';
 import {createMemoryStagingReadService} from './business-memory-staging-service.mjs';
 
@@ -17,6 +18,17 @@ function hasFields(object, required, optional = []) {
 
 function rejectStartup() {
   throw Object.assign(new Error('MEMORY_PRIVATE_STAGING_CONFIG_INVALID'), {code: 'MEMORY_PRIVATE_STAGING_CONFIG_INVALID'});
+}
+
+// Host-facing composition. Validate the explicitly supplied staging signing
+// key before opening storage or probing either evidence source.
+export async function startAuthenticatedPrivateMemoryStaging(options) {
+  if (!hasFields(options, [...startupFields, 'stagingSessionSecret'], ['clock'])) rejectStartup();
+  const {stagingSessionSecret, ...startup} = options;
+  const sessionConfig = {workspaceId: startup.workspaceId, stagingSessionSecret, clock: startup.clock ?? Date.now};
+  assertStagingSessionConfig(sessionConfig);
+  const staging = await startPrivateMemoryStaging(startup);
+  return createPrivateStagingSessionReader({staging, ...sessionConfig});
 }
 
 function enrolledReader(reader, approved) {

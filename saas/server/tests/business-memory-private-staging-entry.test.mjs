@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 import {mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {startPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
+import {startPrivateMemoryStaging, startAuthenticatedPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
+import {createSessionToken} from '../lib/security.mjs';
 import {createStore, seedWorkspaceState} from '../lib/store.mjs';
 import {createLocalBusinessMemory} from '../lib/business-memory.mjs';
 import {issueSyntheticPaymentReceiptBatch, inspectSyntheticPaymentReceipts} from '../lib/business-memory-payment-source.mjs';
@@ -111,6 +113,26 @@ test('private staging refuses incomplete or mismatched provisioning before calli
   assert.deepEqual(await readFile(snapshotFile), before);
   assert.deepEqual(await readdir(options.directory), ['snapshot.json']);
 });
+
+test('authenticated entry checks its signer before startup and retained owner version before reading evidence',
+  {skip: process.platform !== 'linux' && 'Private staging snapshots require Linux procfs'}, async t => {
+    const {options, owner, probes, calls, publishSnapshot} = await fixture(t);
+    const startup = {...options, clock: Date.now};
+    const invalidConfig = {code: 'MEMORY_PRIVATE_STAGING_CONFIG_INVALID'};
+    await assert.rejects(startAuthenticatedPrivateMemoryStaging(startup), invalidConfig);
+    await assert.rejects(startAuthenticatedPrivateMemoryStaging({...startup, stagingSessionSecret: ''}), invalidConfig);
+    assert.deepEqual(probes, []);
+
+    const stagingSessionSecret = randomBytes(32).toString('hex');
+    const entry = await startAuthenticatedPrivateMemoryStaging({...startup, stagingSessionSecret});
+    const token = createSessionToken({...session, email: 'owner@example.test', role: 'owner'}, stagingSessionSecret);
+    const selection = {proposalId: 'absent', version: 'a'.repeat(64), sourceObservedAt: Date.now(), snapshotDigest: 'b'.repeat(64)};
+    await assert.rejects(entry.read(session, selection), {code: 'MEMORY_SCOPE_DENIED'});
+    await assert.rejects(entry.read(token, selection), {code: 'MEMORY_RECONCILIATION_CONFLICT'});
+    await publishSnapshot({workspace: {id: workspaceId}, users: [{...owner, sessionVersion: owner.sessionVersion + 1}]});
+    await assert.rejects(entry.read(token, selection), {code: 'MEMORY_OWNER_REQUIRED'});
+    assert.deepEqual(calls, []);
+  });
 
 test('startup checks availability of both enrolled files without invoking a proposal read',
   {skip: process.platform !== 'linux' && 'Private staging snapshots require Linux procfs'}, async t => {

@@ -48,18 +48,20 @@ To undo this verification increment, return to `00279df` on the isolated branch.
 
 ## 8 December private staging entry
 
-An operator-controlled process can now import `startPrivateMemoryStaging` from `saas/server/lib/business-memory-private-staging-entry.mjs`. This entry starts no listener or workers. The normal web service starts independently. Supply the exact release SHA from the trusted launcher and the reviewed reader identities from operator configuration. Pass the two read-only capabilities separately. Each must match its approved authority ID, source identity and verifier reference.
+An operator-controlled process can import `startAuthenticatedPrivateMemoryStaging` from `saas/server/lib/business-memory-private-staging-entry.mjs`. This entry starts no listener or workers. The normal web service starts independently. Supply the exact release SHA from the trusted launcher and the reviewed reader identities from operator configuration. Pass the two read-only capabilities separately. Each must match its approved authority ID, source identity and verifier reference.
 
 ```js
-const staging = await startPrivateMemoryStaging({
-  directory, workspaceId, serviceId, releaseCommit,
+const staging = await startAuthenticatedPrivateMemoryStaging({
+  directory, workspaceId, serviceId, releaseCommit, stagingSessionSecret,
   approvedSources: {binding: approvedBinding, readback: approvedReadback},
   bindingReader, readbackReader
 });
-const result = await staging.read(authenticatedOwnerSession, reviewedProposalSelection);
+const result = await staging.read(signedStagingSessionToken, reviewedProposalSelection);
 ```
 
-The caller must authenticate the owner before passing the session. The entry checks the retained owner, session version and proposal against a separately provisioned **synthetic** snapshot. On Linux with `/proc/self/fd`, supply an absolute, canonical directory owned by the service account with mode `0700`. Its only entry must be `snapshot.json`, a regular file owned by the same account, with one link, mode `0400` or `0600`, and at most 8 MiB. The snapshot has the following envelope. Its `state` contains the enrolled workspace, retained users and synthetic business-memory evidence. Keep both observation sources outside this directory.
+Use a dedicated staging signing key shared with the trusted staging session issuer. The entry verifies the existing Runvara signed-session format and passes only the enrolled workspace ID, user ID and session version to the read service. The token must belong to the owner and remain valid until the inspection finishes. A caller can pass `{signal}` as the third argument to suppress the result on cancellation. The lower-level `startPrivateMemoryStaging` remains available to callers that already authenticate their owners.
+
+The entry checks the retained owner, session version and proposal against a separately provisioned **synthetic** snapshot. On Linux with `/proc/self/fd`, supply an absolute, canonical directory owned by the service account with mode `0700`. Its only entry must be `snapshot.json`, a regular file owned by the same account, with one link, mode `0400` or `0600`, and at most 8 MiB. The snapshot has the following envelope. Its `state` contains the enrolled workspace, retained users and synthetic business-memory evidence. Keep both observation sources outside this directory.
 
 ```js
 {schema: 'business-memory-private-staging-snapshot/v1', environment: 'protected_staging',

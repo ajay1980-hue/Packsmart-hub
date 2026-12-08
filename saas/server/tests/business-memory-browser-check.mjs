@@ -16,7 +16,7 @@ import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrie
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
 import {createProtectedStagingReconciliationAdapter} from '../lib/business-memory-reconciliation-staging-adapter.mjs';
 import {createMemoryStagingReadService} from '../lib/business-memory-staging-service.mjs';
-import {startPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
+import {startAuthenticatedPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
 import {createStagingFileReaders} from './business-memory-staging-file-readers.mjs';
 
 const repoRoot=fileURLToPath(new URL('../../../',import.meta.url));
@@ -463,11 +463,16 @@ try{
   pendingSources.push(freshSource.sourceId,secondSource.sourceId);
  }finally{await Promise.all([reconciliationPrimary.ctx.close(),reconciliationStale.ctx.close(),reconciliationSecond.ctx.close()]);}
  await stop();await start();
+ let primaryWebToken;
  for(const index of [0,1]){
   const recoveredView=await open(index);
   try{
    await recoveredView.card.waitFor({state:'visible'});
    const recovered=(await snapshot(recoveredView.page)).dashboard.businessMemory;
+   if(index===0){
+    primaryWebToken=(await recoveredView.ctx.cookies(base)).find(cookie=>cookie.name==='packsmart_session')?.value;
+    assert.ok(primaryWebToken,'the signed-in web owner has a web-session cookie');
+   }
    const expected=index===0?reviewedPrimary:reviewedSecond;
    const proposal=recovered.reconciliation.items.find(p=>p.id===expected.id);
    assert.equal(proposal.status,'reviewed');assert.equal(proposal.reviewedAt,expected.reviewedAt);
@@ -483,6 +488,9 @@ try{
  // receipt cannot count the order; the matching fresh source capture must be
  // recorded separately. The second workspace remains reviewed and blocked.
  const currentPrimary=(await memory.read(sessions[0],Date.now())).reconciliation.items.find(p=>p.id===reviewedPrimary.id);
+ const stagingSessionSecret=randomBytes(32).toString('hex');
+ const stagingTokens=sessions.map((session,index)=>
+  createSessionToken({...session,email:states[index].users[0].email,role:'owner'},stagingSessionSecret));
  const resolutionAt=Math.max(Date.now(),currentPrimary.sourceObservedAt+1);
  const resolutionBatch=issueSyntheticPaymentReceiptBatch(paymentFixtures[0].batch([paymentFixtures[0].paid,paymentFixtures[0].test],resolutionAt));
  const resolutionSource=inspectSyntheticPaymentReceipts(sessions[0].workspaceId,resolutionBatch,resolutionAt);
@@ -520,8 +528,8 @@ try{
   return Promise.all(privateFiles.map(async name=>createHash('sha256').update(await fs.readFile(name)).digest('hex')));
  }
  const beforePrivateStart=await fileDigests();
- const privateStaging=await startPrivateMemoryStaging({
-  directory,workspaceId,serviceId:stagingContext.serviceId,releaseCommit,clock:()=>resolutionAt,
+ const privateStaging=await startAuthenticatedPrivateMemoryStaging({
+  directory,workspaceId,serviceId:stagingContext.serviceId,releaseCommit,clock:()=>resolutionAt,stagingSessionSecret,
   ...createStagingFileReaders({bindingPath,readbackPath,checkAvailability:true}),
   approvedSources:{
    binding:{authorityId:'synthetic-binding-authority',sourceIdentity:'synthetic-binding-file',verifierRef:'config-verifier'},
@@ -531,12 +539,16 @@ try{
  const selection={proposalId:currentPrimary.id,version:currentPrimary.version,
   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest};
  const stateBeforeStaging=await fs.readFile(file);
- await assert.rejects(privateStaging.read(sessions[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
+ await assert.rejects(privateStaging.read(stagingTokens[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
  assert.deepEqual(await fileDigests(),beforePrivateStart,'private startup and wrong-release rejection leave both journals, snapshot and evidence untouched');
  await writeObservation(readbackPath,readbackRecord);
  const beforeInspection=await fileDigests();
- await assert.rejects(privateStaging.read(sessions[1],selection),{code:'MEMORY_SCOPE_DENIED'});
- const privateResult=await privateStaging.read(sessions[0],selection);
+ const scopeDenied={code:'MEMORY_SCOPE_DENIED'};
+ await assert.rejects(privateStaging.read(undefined,selection),scopeDenied,'a private read needs a signed session');
+ await assert.rejects(privateStaging.read(sessions[0],selection),scopeDenied,'plain owner claims cannot authenticate');
+ await assert.rejects(privateStaging.read(primaryWebToken,selection),scopeDenied,'web login does not grant private staging access');
+ await assert.rejects(privateStaging.read(stagingTokens[1],selection),scopeDenied,'the second staging owner cannot inspect the first workspace');
+ const privateResult=await privateStaging.read(stagingTokens[0],selection);
  assert.equal(privateResult.status,'prepared');
  assert.equal(privateResult.inspection.status,'verified');
  assert.equal(privateResult.inspection.releaseCommit,releaseCommit);
@@ -604,7 +616,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
  console.log('Synthetic staging metadata matched checkout commit '+releaseCommit+' before and after restart; mismatched release rejected with both workspaces unchanged.');
- console.log('Private staging inspection verified the reviewed payment on commit '+releaseCommit+' and rejected the other workspace. Snapshot, evidence files and both journals remained byte-identical during inspection.');
+ console.log('Private staging verified the reviewed payment on commit '+releaseCommit+' for its signed staging owner. Missing credentials, plain claims, the web login and the other workspace were rejected. Snapshot, evidence files and both journals remained byte-identical during inspection.');
  console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; owner-visible conflicting-current-booking check with proof and a fresh prompt after prior acknowledgement, exact duplicate quiet after review/restart, replacement evidence reprompt, old-booking scan rejection and current-label-only completion with separate actual scan/read timestamps; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});
