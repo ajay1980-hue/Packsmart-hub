@@ -16,6 +16,7 @@ import {createSyntheticMemoryCarrierReceipt} from '../lib/business-memory-carrie
 import {issueSyntheticMemoryReconciliationReceipt} from '../lib/business-memory-reconciliation-source.mjs';
 import {createProtectedStagingReconciliationAdapter} from '../lib/business-memory-reconciliation-staging-adapter.mjs';
 import {createMemoryStagingReadService} from '../lib/business-memory-staging-service.mjs';
+import {startPrivateMemoryStaging} from '../lib/business-memory-private-staging-entry.mjs';
 import {createStagingFileReaders} from './business-memory-staging-file-readers.mjs';
 
 const repoRoot=fileURLToPath(new URL('../../../',import.meta.url));
@@ -505,15 +506,50 @@ try{
  await writeObservation(bindingPath,bindingRecord);
  const differentRelease=(releaseCommit[0]==='0'?'1':'0')+releaseCommit.slice(1);
  await writeObservation(readbackPath,{...readbackRecord,releaseCommit:differentRelease});
- const stagingAdapter=createProtectedStagingReconciliationAdapter({
-  ...createStagingFileReaders({bindingPath,readbackPath}),clock:()=>resolutionAt});
- const stagingService=createMemoryStagingReadService({context:stagingContext,store,adapter:stagingAdapter,clock:()=>resolutionAt});
+ const readers=createStagingFileReaders({bindingPath,readbackPath});
+ const workspaceId=sessions[0].workspaceId;
+ const directory=path.join(dir,'private-staging');
+ await fs.mkdir(directory,{mode:0o700});
+ const snapshotPath=path.join(directory,'snapshot.json');
+ await fs.writeFile(snapshotPath,JSON.stringify({
+  schema:'business-memory-private-staging-snapshot/v1',...stagingContext,workspaceId,
+  state:await store.get(workspaceId,{exactSnapshot:true})
+ }),{mode:0o600,flag:'wx'});
+ const privateFiles=[file,snapshotPath,bindingPath,readbackPath];
+ async function fileDigests(){
+  return Promise.all(privateFiles.map(async name=>createHash('sha256').update(await fs.readFile(name)).digest('hex')));
+ }
+ const beforePrivateStart=await fileDigests();
+ const privateStaging=await startPrivateMemoryStaging({
+  directory,workspaceId,serviceId:stagingContext.serviceId,releaseCommit,clock:()=>resolutionAt,
+  ...createStagingFileReaders({bindingPath,readbackPath,checkAvailability:true}),
+  approvedSources:{
+   binding:{authorityId:'synthetic-binding-authority',sourceIdentity:'synthetic-binding-file',verifierRef:'config-verifier'},
+   readback:{authorityId:'synthetic-readback-authority',sourceIdentity:'synthetic-readback-file',verifierRef:'source-verifier'}
+  }
+ });
  const selection={proposalId:currentPrimary.id,version:currentPrimary.version,
   sourceObservedAt:resolutionSource.sourceObservedAt,snapshotDigest:resolutionSource.snapshotDigest};
  const stateBeforeStaging=await fs.readFile(file);
- await assert.rejects(stagingService.read(sessions[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
- assert.deepEqual(await fs.readFile(file),stateBeforeStaging,'mismatched release leaves both workspace journals unchanged');
+ await assert.rejects(privateStaging.read(sessions[0],selection),{code:'MEMORY_STAGING_ADAPTER_INVALID'});
+ assert.deepEqual(await fileDigests(),beforePrivateStart,'private startup and wrong-release rejection leave both journals, snapshot and evidence untouched');
  await writeObservation(readbackPath,readbackRecord);
+ const beforeInspection=await fileDigests();
+ await assert.rejects(privateStaging.read(sessions[1],selection),{code:'MEMORY_SCOPE_DENIED'});
+ const privateResult=await privateStaging.read(sessions[0],selection);
+ assert.equal(privateResult.status,'prepared');
+ assert.equal(privateResult.inspection.status,'verified');
+ assert.equal(privateResult.inspection.releaseCommit,releaseCommit);
+ assert.equal(privateResult.productionReady,false);
+ assert.equal(privateResult.externalWrites,false);
+ assert.equal(Object.hasOwn(privateResult,'qualification'),false);
+ assert.equal(Object.hasOwn(privateResult,'commitPermit'),false);
+ assert.doesNotMatch(JSON.stringify(privateResult),/passwordHash|private-customer|sourceIdentity|providerObjectId|verifierRef|commitPermit|packsmart-store-metadata|config-verifier|source-verifier/);
+ assert.deepEqual(await fileDigests(),beforeInspection,'private inspection leaves both journals, the isolated snapshot and both evidence files unchanged');
+
+ // The separate local rehearsal explicitly records its own qualification.
+ const stagingAdapter=createProtectedStagingReconciliationAdapter({...readers,clock:()=>resolutionAt});
+ const stagingService=createMemoryStagingReadService({context:stagingContext,store,adapter:stagingAdapter,clock:()=>resolutionAt});
  const staged=await stagingService.read(sessions[0],selection);
  assert.deepEqual(await fs.readFile(file),stateBeforeStaging,'preparation alone leaves both workspace journals unchanged');
  assert.ok(staged.qualification);assert.ok(staged.commitPermit);
@@ -568,6 +604,7 @@ try{
  assert.ok(memoryPosts.some(p=>p.index===0&&p.path.endsWith('/acknowledge'))&&memoryPosts.some(p=>p.index===1&&p.path.endsWith('/acknowledge')));
  for(const endpoint of ['/propose-reconciliation','/review-reconciliation'])for(const index of [0,1])assert.ok(memoryPosts.some(p=>p.index===index&&p.path.endsWith(endpoint)));
  console.log('Synthetic staging metadata matched checkout commit '+releaseCommit+' before and after restart; mismatched release rejected with both workspaces unchanged.');
+ console.log('Private staging inspection verified the reviewed payment on commit '+releaseCommit+' and rejected the other workspace. Snapshot, evidence files and both journals remained byte-identical during inspection.');
  console.log('PASS: signed-in Command Centre, two synthetic workspaces; normalized synthetic capture/test/refund receipt ingestion and attribution rules; retained-order capture, refund review, duplicate observations, customer-data exclusion and restart acknowledgement; corrected/stale/conflicting rules; duplicate events; actual process restarts; prompt dedupe; owner-visible conflicting-current-booking check with proof and a fresh prompt after prior acknowledgement, exact duplicate quiet after review/restart, replacement evidence reprompt, old-booking scan rejection and current-label-only completion with separate actual scan/read timestamps; signed-in owner corrections and acknowledgements with actor audit; stale-tab/foreign-version/CSRF rejection; duplicate review race; corrected rules and acknowledgements survive restart; exact-version reconciliation proposal/review in both workspaces, duplicate review suppression, stale/foreign rejection and review persistence; injected distinct read-only staging adapter/service composition, informational qualification without execution controls or verifier/provider-object leakage, independently dual-attested synthetic protected-staging metadata, exact synthetic resolution receipt plus separately captured fresh payment source in the first workspace only, restart recovery and unresolved second-workspace isolation; owner isolation and separate approval boundary. 0 provider calls, 0 external browser requests, 0 non-memory browser mutations. Only the four bounded local memory endpoints were allowed.');
 }finally{
  if(browser)await browser.close();if(child)await stop();await fs.rm(dir,{recursive:true,force:true});

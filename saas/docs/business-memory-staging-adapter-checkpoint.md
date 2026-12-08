@@ -45,3 +45,29 @@ The carrier acceptance case uses the same two-reader interface. Reconciliation o
 The hosted gate still needs an identified, access-controlled staging service on this candidate commit, plus two independently authenticated, read-only observations for its synthetic workspace and source account. A service name alone cannot establish those facts.
 
 To undo this verification increment, return to `00279df` on the isolated branch. It uses the same application and journal formats. If also reverting the earlier dispatch fix, close the improvement queue first, retain the full workspace snapshot including its audit, and run `node saas/server/tests/business-memory-dispatch-rollback.mjs` from this candidate on synthetic state before proceeding. At `5abb1d6`, a booking-time correction can incorrectly appear complete. Keep the queue closed and verify the current handover independently before relying on that older view.
+
+## 8 December private staging entry
+
+An operator-controlled process can now import `startPrivateMemoryStaging` from `saas/server/lib/business-memory-private-staging-entry.mjs`. This entry starts no listener or workers. The normal web service starts independently. Supply the exact release SHA from the trusted launcher and the reviewed reader identities from operator configuration. Pass the two read-only capabilities separately. Each must match its approved authority ID, source identity and verifier reference.
+
+```js
+const staging = await startPrivateMemoryStaging({
+  directory, workspaceId, serviceId, releaseCommit,
+  approvedSources: {binding: approvedBinding, readback: approvedReadback},
+  bindingReader, readbackReader
+});
+const result = await staging.read(authenticatedOwnerSession, reviewedProposalSelection);
+```
+
+The caller must authenticate the owner before passing the session. The entry checks the retained owner, session version and proposal against a separately provisioned **synthetic** snapshot. On Linux with `/proc/self/fd`, supply an absolute, canonical directory owned by the service account with mode `0700`. Its only entry must be `snapshot.json`, a regular file owned by the same account, with one link, mode `0400` or `0600`, and at most 8 MiB. The snapshot has the following envelope. Its `state` contains the enrolled workspace, retained users and synthetic business-memory evidence. Keep both observation sources outside this directory.
+
+```js
+{schema: 'business-memory-private-staging-snapshot/v1', environment: 'protected_staging',
+ workspaceId, serviceId, releaseCommit, state}
+```
+
+Each enrolled reader implements `checkAvailable({signal})` and `read(request, {signal})`. Its availability check verifies access to its own source without a proposal or tenant selector. The entry withholds the read handle until both checks return `true` within ten seconds each. The local file fixtures check the readability and role of each private evidence file. An inspection then reads the snapshot again before and after collecting evidence. The result contains the qualification status and release identity. Commit permits and underlying observations stay private. The operator responsible for the synthetic snapshot must propagate changes to owner authority and reviewed proposals there.
+
+The local verifier exercises both reviewed payment and carrier proposals. Run `node saas/server/scripts/verify-business-memory-candidate.mjs` from a clean candidate checkout with Node 22 and local Chromium to check admission and the signed-in two-workspace rehearsal.
+
+A hosted trial still needs a protected runtime pinned to this release, isolated staging storage, an authenticated caller and two independently authorized read-only metadata capabilities. Reader identities and synthetic fixture results alone do not establish hosted access. To remove this private entry, return to `37e4357` on the candidate branch. This increment only reads the supplied snapshot and requires no audit or journal conversion.

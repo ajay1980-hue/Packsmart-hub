@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createStagingFileReaders} from './business-memory-staging-file-readers.mjs';
 
-const binding = {workspaceId: 'sample-packsmart', releaseCommit: 'a'.repeat(40), verifierRef: 'config-verifier'};
-const readback = {...binding, verifierRef: 'source-verifier', snapshotDigest: 'b'.repeat(64)};
+const binding = {schema: 'business-memory-synthetic-staging-binding/v1', workspaceId: 'sample-packsmart', releaseCommit: 'a'.repeat(40), verifierRef: 'config-verifier'};
+const readback = {...binding, schema: 'business-memory-synthetic-staging-readback/v1', verifierRef: 'source-verifier', snapshotDigest: 'b'.repeat(64)};
 const request = {context: {releaseCommit: '9'.repeat(40)}, scope: {workspaceId: 'sample-second', snapshotDigest: '0'.repeat(64)}};
 
 async function fixture(t) {
@@ -78,4 +78,36 @@ test('an oversized but otherwise valid JSON source cannot supply metadata', asyn
   const {readbackReader} = createStagingFileReaders(paths);
   await fs.writeFile(paths.readbackPath, JSON.stringify(readback) + ' '.repeat(16 * 1024));
   await assert.rejects(readbackReader.read(request, {signal: new AbortController().signal}));
+});
+
+test('availability is opt-in and checks each backing file without exposing fixture details', async t => {
+  const paths = await fixture(t);
+  const defaults = createStagingFileReaders(paths);
+  assert.equal(Object.hasOwn(defaults.bindingReader, 'checkAvailable'), false);
+  assert.equal(Object.hasOwn(defaults.readbackReader, 'checkAvailable'), false);
+  const {bindingReader, readbackReader} = createStagingFileReaders({...paths, checkAvailability: true});
+  const denied = {message: 'MEMORY_STAGING_FIXTURE_UNAVAILABLE'};
+  assert.notEqual(bindingReader.checkAvailable, readbackReader.checkAvailable);
+  assert.equal(await bindingReader.checkAvailable(), true);
+  assert.equal(await readbackReader.checkAvailable(), true);
+  await fs.rm(paths.bindingPath);
+  await assert.rejects(bindingReader.checkAvailable(), denied);
+  assert.equal(await readbackReader.checkAvailable(), true);
+  await fs.writeFile(paths.bindingPath, JSON.stringify({schema: binding.schema, verifierRef: binding.verifierRef}), {mode: 0o400});
+  assert.equal(await bindingReader.checkAvailable(), true);
+  await fs.writeFile(paths.readbackPath, '{"private-fixture-detail":');
+  await assert.rejects(readbackReader.checkAvailable(), denied);
+  await fs.writeFile(paths.readbackPath, 'null');
+  await assert.rejects(readbackReader.checkAvailable(), denied);
+  for (const swapped of [{...readback, schema: binding.schema}, {...readback, verifierRef: binding.verifierRef}]) {
+    await fs.writeFile(paths.readbackPath, JSON.stringify(swapped));
+    await assert.rejects(readbackReader.checkAvailable(), denied);
+  }
+  await fs.writeFile(paths.readbackPath, JSON.stringify(readback));
+  await fs.chmod(paths.readbackPath, 0o640);
+  await assert.rejects(readbackReader.checkAvailable(), denied);
+  await fs.chmod(paths.readbackPath, 0o600);
+  const signal = AbortSignal.abort(new Error('sample-private-reason'));
+  await assert.rejects(readbackReader.checkAvailable({signal}), denied);
+  assert.equal(await readbackReader.checkAvailable(), true);
 });
