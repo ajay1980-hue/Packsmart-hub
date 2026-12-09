@@ -1,4 +1,4 @@
-name: Runvara protected staging 569f171
+name: Runvara protected staging b3a37f6
 
 on:
   push:
@@ -14,14 +14,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 569f171ae62d919e3064fdb2180b8aceaab79a3b
-          path: candidate
+          path: staging-source
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 58ac03cabd8edb0efa731a3b54b91c9ba677cdb8
-          path: operator
-          persist-credentials: false
+      - name: Restore the exact application and test operator from the staging bundle
+        working-directory: staging-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$PWD/.github/staging-fixtures/Runvara-staging-b3a37f6.bundle"
+          echo "4dac61ce409dc5d4fd4362918c0bbc568044004ec803fdab38b3846c73efbf99  $bundle" | sha256sum --check
+          git bundle verify "$bundle"
+          git fetch --no-tags "$bundle" \
+            refs/heads/staging/replacement-support-569f171:refs/staging-import/candidate \
+            refs/heads/staging/launcher-replacement-b3a37f6:refs/staging-import/launcher
+          test "$(git rev-parse refs/staging-import/candidate)" = b3a37f6caf7545d16239d5efd54e7525e2d42336
+          test "$(git rev-parse refs/staging-import/launcher)" = 25bb35fcff286cba1ddf3c6de7f706fa52650921
+          git worktree add --detach "$GITHUB_WORKSPACE/candidate" b3a37f6caf7545d16239d5efd54e7525e2d42336
+          git worktree add --detach "$GITHUB_WORKSPACE/operator" a4aa74622906706ee0a764d70bbe0b859f180e04
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -35,8 +45,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 569f171ae62d919e3064fdb2180b8aceaab79a3b
-          test "$(git -C ../operator rev-parse HEAD)" = 58ac03cabd8edb0efa731a3b54b91c9ba677cdb8
+          test "$(git rev-parse HEAD)" = b3a37f6caf7545d16239d5efd54e7525e2d42336
+          test "$(git -C ../operator rev-parse HEAD)" = a4aa74622906706ee0a764d70bbe0b859f180e04
           chromium_bin=$(cd saas/server && node -p 'require("playwright").chromium.executablePath()')
           test -x "$chromium_bin"
           node_path="$(dirname "$(command -v node)"):/usr/bin:/bin"
@@ -49,7 +59,11 @@ jobs:
               PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$5" /bin/bash -eu -s
           ' staging "$(id -u)" "$(id -g)" "$fixture_home" "$node_path" "$chromium_bin" <<'STAGING_TESTS'
           node ../operator/saas/staging-support/check.mjs
+          node --test saas/server/tests/*support*.test.mjs
+          node saas/server/tests/public-support-storefront-browser-check.mjs
           node saas/server/scripts/verify-business-memory-candidate.mjs
           node --test saas/whatsapp-receive-only/worker.test.mjs
           node saas/server/tests/parcel2go-owner-quote-browser-check.mjs "$TMPDIR/shipping"
           STAGING_TESTS
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          test -z "$(git -C ../operator status --porcelain=v1 --untracked-files=all)"
