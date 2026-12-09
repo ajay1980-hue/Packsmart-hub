@@ -1,0 +1,55 @@
+name: Runvara protected staging 569f171
+
+on:
+  push:
+    branches: [staging/launcher-569f171]
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 569f171ae62d919e3064fdb2180b8aceaab79a3b
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 58ac03cabd8edb0efa731a3b54b91c9ba677cdb8
+          path: operator
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare locked test dependencies and Chromium
+        working-directory: candidate/saas/server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Test exact candidate with only loopback networking
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 569f171ae62d919e3064fdb2180b8aceaab79a3b
+          test "$(git -C ../operator rev-parse HEAD)" = 58ac03cabd8edb0efa731a3b54b91c9ba677cdb8
+          chromium_bin=$(cd saas/server && node -p 'require("playwright").chromium.executablePath()')
+          test -x "$chromium_bin"
+          node_path="$(dirname "$(command -v node)"):/usr/bin:/bin"
+          fixture_home=$(mktemp -d)
+          trap 'rm -rf -- "$fixture_home"' EXIT
+          sudo unshare --net -- /bin/bash -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" TMPDIR="$3" PATH="$4" NODE_ENV=test \
+              PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$5" /bin/bash -eu -s
+          ' staging "$(id -u)" "$(id -g)" "$fixture_home" "$node_path" "$chromium_bin" <<'STAGING_TESTS'
+          node ../operator/saas/staging-support/check.mjs
+          node saas/server/scripts/verify-business-memory-candidate.mjs
+          node --test saas/whatsapp-receive-only/worker.test.mjs
+          node saas/server/tests/parcel2go-owner-quote-browser-check.mjs "$TMPDIR/shipping"
+          STAGING_TESTS
