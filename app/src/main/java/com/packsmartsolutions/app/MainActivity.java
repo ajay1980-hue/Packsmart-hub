@@ -366,6 +366,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Kept intentionally for Android 12 and older, where the back gesture
+    // still calls onBackPressed(). Android 13+ uses the OnBackInvokedCallback
+    // registered in registerBackHandler() instead, and predictive back is
+    // not enabled in the manifest, so this override is still reached on
+    // the versions that need it. Lint wants the AndroidX dispatcher here,
+    // but that would mean changing the Activity base class and adding a
+    // new library for no user-visible benefit.
+    @SuppressLint("GestureBackNavigation")
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {

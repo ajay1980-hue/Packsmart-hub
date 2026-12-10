@@ -35,7 +35,7 @@ public final class IconQaInstrumentation extends Instrumentation {
             PackageInfo info = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS);
             require(pkg.equals("com.packsmartsolutions.app.multiphoto"), "QA package changed");
             require(info.versionCode == 105, "Expected versionCode 105");
-            require(info.versionName.equals("2.1.4-multiphoto"), "Version name changed");
+            require(info.versionName.equals("2.1.5-multiphoto"), "Version name changed");
             require(info.applicationInfo.minSdkVersion == 26, "Minimum SDK changed");
             require(info.applicationInfo.targetSdkVersion == 36, "Target SDK changed");
             require(new HashSet<>(Arrays.asList(info.requestedPermissions)).equals(
