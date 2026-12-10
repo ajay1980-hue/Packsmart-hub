@@ -10,6 +10,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.view.View;
@@ -23,6 +24,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,6 +53,7 @@ public class MainActivity extends Activity {
 
         webView = findViewById(R.id.webview);
         progress = findViewById(R.id.progress);
+        registerBackHandler();
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -67,7 +71,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " PacksmartSolutionsAndroid/2.1.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " PacksmartSolutionsAndroid/2.1.5");
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -339,6 +343,26 @@ public class MainActivity extends Activity {
         Uri incoming = intent != null ? intent.getData() : null;
         if (incoming != null && isPacksmartUrl(incoming.toString()) && webView != null) {
             webView.loadUrl(incoming.toString());
+        }
+    }
+
+    // Android 13+ routes the back gesture through the invoked dispatcher
+    // instead of onBackPressed(); older versions still use onBackPressed()
+    // below, so back behaviour is unchanged on every version.
+    private void registerBackHandler() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            OnBackInvokedCallback callback = new OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() {
+                    if (webView != null && webView.canGoBack()) {
+                        webView.goBack();
+                    } else {
+                        finish();
+                    }
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
         }
     }
 
