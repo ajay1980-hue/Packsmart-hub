@@ -68,7 +68,7 @@ PY
 )
 adb shell input tap "$icon_x" "$icon_y"
 adb shell dumpsys activity activities > "$qa_output/launcher-tap.txt"
-grep -Eq '(topResumedActivity|mResumedActivity).*com.packsmartsolutions.app.multiphoto' \
+grep -Eq '(topResumedActivity|mResumedActivity|ResumedActivity: ActivityRecord|Resumed: ActivityRecord).*com.packsmartsolutions.app.multiphoto' \
   "$qa_output/launcher-tap.txt"
 adb shell dumpsys package com.packsmartsolutions.app.multiphoto > "$qa_output/package.txt"
 adb logcat -d -b crash > "$qa_output/crash.txt"
