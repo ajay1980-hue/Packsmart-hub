@@ -23,7 +23,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.9.4'
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
@@ -34,14 +34,14 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Packsmart-Mirror-v2.1.4-debug
+          name: Packsmart-Mirror-v2.1.5-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload unsigned Play AAB
         uses: actions/upload-artifact@v4
         with:
-          name: Packsmart-Mirror-v2.1.4-Play-unsigned
+          name: Packsmart-Mirror-v2.1.5-Play-unsigned
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
@@ -52,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Packsmart-Mirror-v2.1.4-lint
+          name: Packsmart-Mirror-v2.1.5-lint
           path: app/build/reports/lint-results-*
           if-no-files-found: warn
 
@@ -73,7 +73,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.9.4'
       - name: Build QA APK
         run: gradle assembleDebug --stacktrace
       - name: Allow this runner to use KVM
@@ -94,6 +94,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Packsmart-Mirror-v2.1.4-icon-qa-api${{ matrix.api }}
+          name: Packsmart-Mirror-v2.1.5-icon-qa-api${{ matrix.api }}
           path: app/build/reports/icon-qa/
           if-no-files-found: warn

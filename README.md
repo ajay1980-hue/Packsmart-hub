@@ -3,8 +3,8 @@
 Native Android WebView wrapper for https://packsmartsolutions.com.
 
 ## Prepared update
-- Version name: 2.1.4
-- Version code: 104
+- Version name: 2.1.5
+- Version code: 105
 - Package: com.packsmartsolutions.app
 - Target SDK: 36
 - Java: 17
@@ -21,9 +21,9 @@ Play readiness.
 
 ## Build outputs
 GitHub Actions creates:
-- Packsmart-Mirror-v2.1.4-debug — sideload QA APK using the .multiphoto package suffix
-- Packsmart-Mirror-v2.1.4-Play-unsigned — release AAB for the existing Packsmart Play upload key
-- Packsmart-Mirror-v2.1.4-lint — standalone debug/release lint reports
-- Packsmart-Mirror-v2.1.4-icon-qa-api26 / api36 — emulator assertions and screenshots
+- Packsmart-Mirror-v2.1.5-debug — sideload QA APK using the .multiphoto package suffix
+- Packsmart-Mirror-v2.1.5-Play-unsigned — release AAB for the existing Packsmart Play upload key
+- Packsmart-Mirror-v2.1.5-lint — standalone debug/release lint reports
+- Packsmart-Mirror-v2.1.5-icon-qa-api26 / api36 — emulator assertions and screenshots
 
 The private Play upload keystore must never be committed to this repository.
