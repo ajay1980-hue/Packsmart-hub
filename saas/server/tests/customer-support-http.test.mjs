@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { once } from 'node:events';
 import { createPacksmartServer } from '../server.mjs';
+import { supportOrderProjection } from '../lib/customer-support.mjs';
 
 const origin = 'https://packsmartsolutions.com';
 const emailHash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -12,13 +13,19 @@ async function fixture(t, mode='normal', options={}) {
   const reads=[];
   t.mock.method(console,'error',()=>{});
   const states={
-    'packsmart-solutions':{orders:[{provider:'shopify',name:'#1001',financialStatus:'PAID',fulfillmentStatus:'UNFULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test')}]},
+    'packsmart-solutions':{orders:[
+      {provider:'shopify',name:'#1001',financialStatus:'PAID',fulfillmentStatus:'UNFULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test')},
+      {provider:'shopify',name:'#1002',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',customerEmailHash:emailHash('packsmart-buyer@example.test'),
+        labelPurchased:true,trackingNumber:'SYN-LABEL-2',statusPageUrl:origin+'/orders/SYN-1002'},
+      {provider:'shopify',name:'#SYN-RESHIP',fulfillmentStatus:'DELIVERED',customerEmailHash:emailHash('packsmart-buyer@example.test'),
+        statusPageUrl:origin+'/orders/SYN-ORIGINAL'}
+    ]},
     'other-tenant':{orders:[{provider:'shopify',name:'#9999',financialStatus:'PAID',fulfillmentStatus:'FULFILLED',customerEmailHash:emailHash('other-buyer@example.test'),statusPageUrl:'https://other.example.test/private-tracking'}]}
   };
   const before=structuredClone(states);
   const store={provider:options.enabled?'supabase':'file',ping:async()=>true,
     get:async()=>assert.fail('Support must not hydrate a workspace'),
-    getPublicSupportOrders:async id=>{reads.push(id);if(options.readError)throw new Error('private-read-error-sentinel');return structuredClone(states[id]?.orders||[]);},
+    getPublicSupportOrders:async id=>{reads.push(id);if(options.readError)throw new Error('private-read-error-sentinel');return supportOrderProjection(states[id]?.orders||[]);},
     save:async()=>assert.fail('Support must not save'),integrityCheck:async()=>assert.fail('Quiet support must not repair'),
     listWorkspaceIds:async()=>assert.fail('Quiet support must not schedule'),claimAgentJobs:async()=>assert.fail('Quiet support must not claim')};
   const server=createPacksmartServer({NODE_ENV:'test',RUNVARA_STARTUP_MODE:mode,SESSION_SECRET:'synthetic-support-secret-over-thirty-two-characters',
@@ -54,7 +61,91 @@ test('public support returns corrected saved status without writes or provider c
   assert.equal(response.status,200);
   assert.equal(response.headers['access-control-allow-origin'],origin);
   assert.equal(response.body.matchedOrder,true);
-  assert.match(response.body.reply,/\*\*not yet dispatched\*\*/);
+  assert.match(response.body.reply,/\*\*marked unfulfilled in Shopify\*\*/);
+  assert.match(response.body.reply,/Carrier collection is unconfirmed in this record\./);
+  assert.deepEqual(f.reads,['packsmart-solutions']);
+});
+
+test('replacement tracking never inherits the delivered original or caller-supplied proof of posting',async t=>{
+  const f=await fixture(t,'quiet',{enabled:true});
+  const details={orderNumber:'#SYN-RESHIP',email:'packsmart-buyer@example.test'};
+  for(const body of [
+    {message:'Has my replacement shipped?'},
+    {message:'Has my replacement shipped?',...details,proofOfPosting:'SYN-ROYAL-MAIL'},
+    {message:'Tracking for the re-shipment please',...details},
+    {message:'When will my second parcel arrive?',...details},
+    {message:'Has my parcel been resent?',...details},
+    {message:'Was my parcel sent again?',...details}
+  ]){
+    const response=await f.request(body);
+    assert.equal(response.status,200);
+    assert.equal(response.body.needsHuman,true,body.message);
+    assert.equal(response.body.needsOrderDetails,false);
+    assert.match(response.body.reply,/contact Packsmart/i);
+    assert.doesNotMatch(response.body.reply,/posted|delivered|dispatched|SYN-|https?:/i);
+  }
+  assert.deepEqual(f.reads,[]);
+  const original=await f.request({message:'Where is my order?',...details});
+  assert.match(original.body.reply,/\*\*delivered\*\*/);
+  assert.deepEqual(f.reads,['packsmart-solutions']);
+});
+
+test('follow-up parcel questions cannot reuse the original order even with matching details',async t=>{
+  const f=await fixture(t,'quiet',{enabled:true});
+  const details={orderNumber:'#SYN-RESHIP',email:'packsmart-buyer@example.test'};
+  const ask=async message=>(await f.request({message,...details})).body;
+  assert.match((await ask('Where is my order?')).reply,/\*\*delivered\*\*/);
+  for(const [message,intent] of [
+    ['I got the original. Has the other parcel shipped?','replacement_status'],
+    ['Has my second one shipped?','replacement_status'],
+    ['What about my replacement?','replacement_status'],
+    ['Has it shipped?','clarify_parcel'],
+    ['Where is it?','clarify_parcel']
+  ]){
+    const body=await ask(message);
+    assert.equal(body.intent,intent,message);
+    assert.equal(body.needsOrderDetails,false);
+    assert.equal(body.needsHuman,true);
+    assert.doesNotMatch(body.reply,/SYN-|\*\*delivered\*\*|https?:/i);
+  }
+  assert.deepEqual(f.reads,['packsmart-solutions']);
+  assert.match((await ask('Has my original order shipped?')).reply,/\*\*delivered\*\*/);
+  assert.equal(f.reads.length,2);
+});
+
+test('a partial-order question cannot disclose the original status or link',async t=>{
+  const f=await fixture(t,'quiet',{enabled:true});
+  const details={orderNumber:'#SYN-RESHIP',email:'packsmart-buyer@example.test'};
+  for(const message of [
+    'Where’s the rest of my order?',
+    'Where are the remaining rolls from my order?',
+    'I received half my order. Has the rest shipped?',
+    'Can I track the second part of my order?',
+    'My original arrived. Has the resend shipped?',
+    'Where is my order? I mean the rolls you promised afterwards.'
+  ]){
+    const {body,status}=await f.request({message,...details});
+    assert.equal(status,200);
+    assert.equal(body.needsHuman,true,message);
+    assert.equal(body.needsOrderDetails,false,message);
+    assert.doesNotMatch(body.reply,/SYN-|\*\*delivered\*\*|https?:/i);
+  }
+  assert.deepEqual(f.reads,[]);
+  const original=await f.request({message:'Please track my original order.',...details});
+  assert.match(original.body.reply,/\*\*delivered\*\*/);
+  assert.deepEqual(f.reads,['packsmart-solutions']);
+});
+
+test('a paid and fulfilled Shopify order with a label leaves carrier collection unconfirmed',async t=>{
+  const f=await fixture(t);
+  const response=await f.request({message:'Has my order shipped?',orderNumber:'#1002',email:'packsmart-buyer@example.test',workspaceId:'other-tenant'});
+  assert.equal(response.status,200);
+  assert.equal(response.body.matchedOrder,true);
+  assert.equal(response.body.source,'saved_order');
+  assert.match(response.body.reply,/\*\*marked fulfilled in Shopify\*\*/);
+  assert.match(response.body.reply,/Carrier collection is unconfirmed in this record\./);
+  assert.ok(response.body.reply.includes(origin+'/orders/SYN-1002'));
+  assert.doesNotMatch(response.body.reply,/dispatched|on its way|SYN-LABEL-2|private-tracking/i);
   assert.deepEqual(f.reads,['packsmart-solutions']);
 });
 
@@ -86,7 +177,7 @@ test('enabled quiet support admits only the endpoint and keeps workers and other
   assert.deepEqual(f.reads,[]);
   const result=await f.request({message:'Where is my order?',orderNumber:'#1001',email:'packsmart-buyer@example.test',workspaceId:'other-tenant'});
   assert.equal(result.status,200);assert.equal(result.body.source,'saved_order');
-  assert.match(result.body.reply,/not a live carrier check/);
+  assert.match(result.body.reply,/Carrier collection is unconfirmed in this record\./);
   assert.equal(result.headers['cache-control'],'no-store');assert.equal(result.headers['set-cookie'],undefined);
   for(const path of ['/api/bootstrap','/api/auth/login','/api/maintenance/commerce','/api/actions','/api/integrations/shopify/sync','/api/marketing/providers/runway/test','/api/webhooks/stripe','/api/public/support/']){
     assert.equal((await f.request({}, {path})).status,503,path);

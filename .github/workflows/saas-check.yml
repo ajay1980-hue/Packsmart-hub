@@ -45,6 +45,8 @@ jobs:
           RUNVARA_QUIET_PROCESS_EVIDENCE_DIR: /tmp/runvara-quiet-process
       - name: Install browser for mobile layout checks
         run: cd saas/server && npx playwright install --with-deps chromium
+      - name: Verify storefront order and replacement tracking on mobile and desktop
+        run: node saas/server/tests/public-support-storefront-browser-check.mjs
       - name: Verify Command Centre Signal Board with synthetic data
         run: node saas/server/tests/command-pulse-browser-check.mjs
       - name: Verify owner workspace and bounded Shopify catalogue import with synthetic sources
