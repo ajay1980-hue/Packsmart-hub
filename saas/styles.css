@@ -1944,6 +1944,11 @@ button.analytics-table-row:hover { border-color:#3e779f; border-radius:9px; back
 .pulse-question small { color: var(--muted); line-height: 1.35; }
 .pulse-card { padding: .9rem; }
 .pulse-card h3 { font-size: 1.08rem; }
+:is(#pulse-owner-reasoning, #owner-business-review) .review-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .85rem; list-style: none; margin: .8rem 0 0; padding: 0; }
+:is(#pulse-owner-reasoning, #owner-business-review) .review-checks li { border-top: 1px solid var(--line-bright); padding-top: .7rem; min-width: 0; }
+:is(#pulse-owner-reasoning, #owner-business-review) h4, :is(#pulse-owner-reasoning, #owner-business-review) .review-checks p { margin: .42rem 0 0; line-height: 1.45; }
+:is(#pulse-owner-reasoning, #owner-business-review) .review-checks p { font-size: .9rem; }
+:is(#pulse-owner-reasoning, #owner-business-review) .review-checks strong { color: var(--gold-light); }
 .pulse-caption { margin: .35rem 0 .55rem; }
 .pulse-bar-list { list-style: none; display: grid; gap: .62rem; margin: 0; padding: 0; }
 .pulse-bar-list > li { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .24rem .65rem; }

@@ -54,6 +54,10 @@ try {
       check((await page.locator('#command-posture').textContent()).includes('Automatic work paused'), 'stored autopilot flag does not claim runtime is on');
       check(await page.getByText('Saved enabled rules (not running)', { exact: true }).isVisible(), 'saved enabled rules are not labelled active workers');
       check(await page.locator('#commander-form button').isDisabled(), 'paid commander action disabled');
+      for (const id of ['pulse-owner-reasoning','pulse-business-memory','pulse-dispatch-memory','pulse-stock-memory','improvement-queue']) {
+        const section = page.locator('#' + id);
+        check(await section.isHidden() && await section.textContent() === '', 'no rehearsal panels in the protected dashboard ' + id);
+      }
       check(await page.locator('#sync-shopify').isDisabled(), 'Shopify import is separately gated');
       check(await page.locator('#sync-all-channels').isDisabled(), 'broad sync disabled');
       check(await page.locator('#refresh-all').textContent() === 'Reload dashboard', 'refresh semantics clear');

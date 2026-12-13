@@ -46,7 +46,10 @@ import {
   normalizeApprovalRequest,
   onboardingState
 } from './lib/operations.mjs';
-import { addAudit, createStore, getOrSeed, seedWorkspaceState } from './lib/store.mjs';
+import { addAudit, createStore, getOrSeed, seedWorkspaceState, isLocalFileStore } from './lib/store.mjs';
+import { createLocalBusinessMemory, projectBusinessMemory } from './lib/business-memory.mjs';
+import { buildOwnerReasoning } from './lib/owner-reasoning.mjs';
+import { createImprovementQueue } from './lib/improvement-queue.mjs';
 import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs';
 import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
 import { questionReady } from './lib/general-question.mjs';
@@ -61,6 +64,7 @@ import { closePacksmartServer } from './lib/server-shutdown.mjs';
 import { createStartupPolicy, QUIET_STARTUP_RESPONSE } from './lib/startup-mode.mjs';
 import { quietCommercePreview } from './lib/quiet-commerce-preview.mjs';
 import { assertQuietOwnerWorkspace, quietOwnerWorkspaceAvailable } from './lib/quiet-owner-workspace.mjs';
+import { quietBusinessReview } from './lib/quiet-business-review.mjs';
 import { OWNER_PRODUCT_READINESS_PATH } from './lib/owner-product-readiness.mjs';
 import { CATALOGUE_PATH, createCatalogueImporter, catalogueStatus } from './lib/shopify-catalogue-import.mjs';
 import { catalogueEvidenceRejectionReason } from './lib/shopify-catalogue-evidence.mjs';
@@ -132,6 +136,8 @@ const STATIC_FILES = new Map([
   ['/app.js', ['saas/app.js', 'text/javascript; charset=utf-8']],
   ['/commander-questions.js', ['saas/commander-questions.js', 'text/javascript; charset=utf-8']],
   ['/commander-calculator.mjs', ['saas/server/lib/commander-calculator.mjs', 'text/javascript; charset=utf-8']],
+  ['/dispatch-memory-ui.js', ['saas/dispatch-memory-ui.js', 'text/javascript; charset=utf-8']],
+  ['/improvement-queue-ui.js', ['saas/improvement-queue-ui.js', 'text/javascript; charset=utf-8']],
   ['/shopify-runtime-renewal-ui.js', ['saas/shopify-runtime-renewal-ui.js', 'text/javascript; charset=utf-8']],
   ['/approval-request-ui.js', ['saas/approval-request-ui.js', 'text/javascript; charset=utf-8']],
   ['/maintenance-approval-ui.js', ['saas/maintenance-approval-ui.js', 'text/javascript; charset=utf-8']],
@@ -413,6 +419,60 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   if (contentPilot !== null) assertContentPilotConfiguration(contentPilot, governedRecordStage);
   const costSourceStage = createCostSourceStage(env);
   const store = options.store || createStore(env, { fetchImpl: options.fetchImpl });
+  const dispatchMemoryRehearsal = options.dispatchMemoryRehearsal ?? null;
+  const stockMemoryRehearsal = options.stockMemoryRehearsal ?? null;
+  const businessMemoryRehearsal = options.businessMemoryRehearsal ?? false;
+  const improvementEnabled = options.improvementLoopRehearsal === true;
+  if (typeof businessMemoryRehearsal !== 'boolean') throw new Error('Invalid memory fixture mode');
+  if ((dispatchMemoryRehearsal !== null || stockMemoryRehearsal !== null || businessMemoryRehearsal || improvementEnabled) &&
+      (env.NODE_ENV !== 'test' || !isLocalFileStore(store) || env.SUPABASE_URL || env.SUPABASE_SERVICE_ROLE_KEY || options.schedulerEnabled !== false ||
+       options.agentOpsEnabled !== false ||
+       (dispatchMemoryRehearsal !== null && typeof dispatchMemoryRehearsal.queue !== 'function') ||
+       (stockMemoryRehearsal !== null && typeof stockMemoryRehearsal !== 'function'))) {
+    throw new Error('Dispatch memory requires a local test fixture');
+  }
+  const localBusinessMemory = businessMemoryRehearsal ? createLocalBusinessMemory({
+    store, env, schedulerEnabled: options.schedulerEnabled, agentOpsEnabled: options.agentOpsEnabled
+  }) : null;
+  const improvementQueue = improvementEnabled ? createImprovementQueue({store}) : null;
+  function withRehearsalMemory(payload, auth, req) {
+    if ((!dispatchMemoryRehearsal && !stockMemoryRehearsal && !businessMemoryRehearsal && !improvementEnabled) || auth.user.role !== 'owner' ||
+      auth.user.active !== true || auth.state.users.filter(user => user.id === auth.session.sub).length !== 1 ||
+      Number(auth.user.sessionVersion || 1) !== Number(auth.session.sessionVersion || 1) || auth.user.passwordChangeRequired || auth.state.workspace.id !== auth.session.workspaceId ||
+      req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') return payload;
+    const workspaceId=auth.state.workspace.id, now=Date.now(), updates={};
+    if (!evidenceInWorkspace(auth.state,workspaceId) || !evidenceInWorkspace(auth.state.workspace,workspaceId) ||
+        !evidenceInWorkspace(auth.user,workspaceId) || auth.user.id !== auth.session.sub ||
+        !Number.isSafeInteger(auth.session.exp) || auth.session.exp * 1000 <= now) return payload;
+    if (improvementEnabled) payload = {...payload, improvementQueueAvailable:true};
+    if (businessMemoryRehearsal) {
+      try { updates.businessMemory=projectBusinessMemory(auth.state,now); }
+      catch { updates.businessMemory={schema:'business-memory-display/v1',coverage:'unavailable',actions:[],completed:[]}; }
+      if (improvementEnabled) updates.reasoningBrief=buildOwnerReasoning(auth.state,workspaceId,now);
+    }
+    try {
+      const source=dispatchMemoryRehearsal?.queue(workspaceId,now);
+      if (source?.schema==='dispatch-memory/v1' && ['recorded_jobs','partial'].includes(source.coverage) &&
+        Array.isArray(source.items)) {
+        const items=source.items.slice(0,200).map(({orderRef,owner,dueAt,status,urgency,nextAction})=>
+          ({orderRef,owner,dueAt,status,urgency,nextAction}));
+        updates.dispatchMemory={schema:source.schema,coverage:source.coverage,items};
+      }
+    } catch { /* No data is safer than a fabricated empty state. */ }
+    try {
+      const plans=stockMemoryRehearsal?.(workspaceId,now);
+      const permitted=new Set(['check_reorder_threshold','check_available_stock','check_supplier_follow_up',
+        'review_reorder','review_supplier_follow_up']);
+      if (Array.isArray(plans) && plans.length<=50 && plans.every(plan=>plan?.workspaceId===workspaceId &&
+        plan.schema==='runvara-stock-memory-plan/v1' && plan.externalWrites===false &&
+        typeof plan.sku==='string' && Array.isArray(plan.suggestions) && plan.suggestions.length<=5)) {
+        updates.stockMemory={schema:'stock-memory-display/v1',items:plans.flatMap(plan=>plan.suggestions
+          .filter(row=>row?.execution==='review_only' && permitted.has(row.code) && typeof row.reason==='string')
+          .map(({reason,code})=>({sku:plan.sku,reason,code})))};
+      }
+    } catch { /* No data is safer than a fabricated empty state. */ }
+    return Object.keys(updates).length?{...payload,dashboard:{...payload.dashboard,...updates}}:payload;
+  }
   if(startupPolicy.quietOwnerProductReadiness&&(store.provider!=='supabase'||typeof store.getIdentity!=='function'||typeof store.getOwnerProductReadiness!=='function')) {
     throw Object.assign(new Error('Owner product readiness requires bounded identity and product readers'),{code:'QUIET_OWNER_PRODUCT_READINESS_UNAVAILABLE'});
   }
@@ -1213,6 +1273,41 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const runtimeRenewalRoute=runtimeRenewalAction(req.method,pathname);
       const parcel2goEntryRoute = pathname === PARCEL2GO_ENTRY_PATH;
       const parcel2goQuoteRoute = pathname === PARCEL2GO_QUOTE_PATH;
+      const businessMemoryRoute = pathname.startsWith('/api/business-memory/');
+      const improvementRoute = pathname === '/api/improvements' || pathname.startsWith('/api/improvements/');
+
+      // This is a local synthetic owner interaction, not a production ingestion
+      // or approval mount. Derive the origin from the bound socket, never from
+      // forwarded headers or the caller's workspace/host claims.
+      const businessMemoryOrigin = `http://127.0.0.1:${req.socket.localPort}`;
+      if (improvementRoute) {
+        res.setHeader('Cache-Control','no-store');
+        const read = pathname === '/api/improvements' && req.method === 'GET';
+        const decision = /^\/api\/improvements\/(review|approve|dismiss)$/.test(pathname) && req.method === 'POST';
+        if (!improvementQueue || (!read && !decision) || req.url !== pathname ||
+            req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') {
+          send(res,404,{code:'NOT_FOUND'}); return;
+        }
+        if (req.headers.authorization || req.headers.host !== new URL(businessMemoryOrigin).host ||
+            ((decision || req.headers.origin) && req.headers.origin !== businessMemoryOrigin) ||
+            (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+          send(res,403,{code:'ORIGIN_DENIED'}); return;
+        }
+      }
+      if (businessMemoryRoute) {
+        if (!localBusinessMemory || req.method !== 'POST' ||
+          !['/api/business-memory/correct-rule', '/api/business-memory/acknowledge',
+            '/api/business-memory/propose-reconciliation', '/api/business-memory/review-reconciliation'].includes(pathname) ||
+          req.socket.localAddress !== '127.0.0.1' || req.socket.remoteAddress !== '127.0.0.1') {
+          send(res, 404, {error:'API route not found',code:'NOT_FOUND'}); return;
+        }
+        if (req.url !== pathname) throw Object.assign(new Error('Memory controls do not accept query overrides'), {status:400,code:'MEMORY_REQUEST_INVALID'});
+        if (req.headers.authorization) throw Object.assign(new Error('Owner cookie required'), {status:401,code:'AUTH_REQUIRED'});
+        if (req.headers.host !== new URL(businessMemoryOrigin).host || req.headers.origin !== businessMemoryOrigin ||
+          (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+          throw Object.assign(new Error('Local same-origin request required'), {status:403,code:'ORIGIN_DENIED'});
+        }
+      }
 
       // Reject before any body, authentication, persistence or provider work,
       // including GET callbacks and reads that normally refresh or save state.
@@ -1451,10 +1546,62 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             activityReadLimiter.fail(activityScope);
           }
         }
-        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/agents/questions') || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
+        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: improvementRoute || businessMemoryRoute || runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/agents/questions') || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
         if (!auth) return;
         const workspaceReadCompletedAt = new Date().toISOString();
-        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertCsrf(req, auth.session, publicUrl);
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+          if (businessMemoryRoute || improvementRoute) assertCsrf(req, auth.session, businessMemoryOrigin);
+          else assertCsrf(req, auth.session, publicUrl);
+        }
+        if (improvementRoute) {
+          const session = {workspaceId:auth.session.workspaceId,userId:auth.session.sub,sessionVersion:auth.session.sessionVersion};
+          if (auth.user.role !== 'owner' || auth.user.active !== true || auth.user.passwordChangeRequired) {
+            send(res,403,{code:'OWNER_REQUIRED'}); return;
+          }
+          let result;
+          if (req.method === 'GET') result = await improvementQueue.read(session);
+          else {
+            if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) {
+              send(res,415,{code:'CONTENT_TYPE_INVALID'}); return;
+            }
+            result = await improvementQueue.decide(session,pathname.split('/').pop(),await jsonBody(req,2048));
+          }
+          send(res,200,{...result,workspaceId:session.workspaceId}); return;
+        }
+        if (businessMemoryRoute) {
+          requireApprover(auth);
+          if (auth.user.active !== true || auth.user.passwordChangeRequired) {
+            throw Object.assign(new Error('Current owner session required'), {status:403,code:'MEMORY_OWNER_REQUIRED'});
+          }
+          if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.headers['content-type'] || ''))) {
+            throw Object.assign(new Error('Memory controls require JSON'), {status:415,code:'CONTENT_TYPE_INVALID'});
+          }
+          const body = await jsonBody(req, 4096);
+          const operation = {
+            '/api/business-memory/correct-rule':{method:'correctRule',fields:['ruleId','version','value']},
+            '/api/business-memory/acknowledge':{method:'acknowledge',fields:['actionId','version','urgency']},
+            '/api/business-memory/propose-reconciliation':{method:'proposeReconciliation',fields:['sourceId','version']},
+            '/api/business-memory/review-reconciliation':{method:'reviewReconciliation',fields:['proposalId','version']}
+          }[pathname];
+          const fields = operation.fields;
+          if (Object.keys(body).length !== fields.length || fields.some(key => !Object.hasOwn(body,key))) {
+            throw Object.assign(new Error('Unexpected memory request fields'), {status:400,code:'MEMORY_REQUEST_INVALID'});
+          }
+          const session = {workspaceId:auth.session.workspaceId,userId:auth.session.sub,sessionVersion:auth.session.sessionVersion};
+          try {
+            const changed = await localBusinessMemory[operation.method](session,body,Date.now());
+            const businessMemory = await localBusinessMemory.read(session,Date.now());
+            send(res,200,{changed,businessMemory,externalWrites:false}); return;
+          } catch (error) {
+            const status = ['MEMORY_OWNER_REQUIRED','MEMORY_SCOPE_DENIED'].includes(error.code) ? 403
+              : ['MEMORY_CORRECTION_CONFLICT','MEMORY_RECONCILIATION_CONFLICT','MEMORY_EVENT_CONFLICT','STATE_CONFLICT'].includes(error.code) ? 409
+                : ['MEMORY_RECORD_INVALID','MEMORY_VALUE_INVALID','MEMORY_CORRECTION_INVALID'].includes(error.code) ? 400
+                  : ['MEMORY_CAPACITY','MEMORY_REVIEW_LIMIT','MEMORY_UNAVAILABLE','MEMORY_HISTORY_INVALID'].includes(error.code) ? 409 : 500;
+            throw Object.assign(new Error(status === 409 ? 'Memory changed or is unavailable; refresh before reviewing again.'
+              : status === 403 ? 'Current workspace owner required.' : status === 400 ? 'Invalid memory request.' : 'Memory operation unavailable.'),
+            {status,code:error.code || 'MEMORY_UNAVAILABLE'});
+          }
+        }
         if(runtimeRenewalRoute){
           const cancellation=new AbortController(),interrupt=()=>cancellation.abort();
           req.once('aborted',interrupt);res.once('close',interrupt);
@@ -1915,6 +2062,10 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             // only a detached copy; this branch never hydrates or saves it.
             const detached = structuredClone(auth.state);
             const payload = bootstrapPayload(detached, detached.users.find(user => user.id === auth.user.id), auth.session.csrf);
+            // The owner review is optional and read-only. Never infer a comparison
+            // from the dashboard's transformed data, or enable rehearsal routes.
+            const reasoningBrief = quietBusinessReview(auth, Date.now());
+            if (reasoningBrief) payload.dashboard = { ...payload.dashboard, reasoningBrief };
             const productReadinessRemainingMs = startupPolicy.productReadinessWindow?.remainingMs() ?? 0;
             send(res, 200, { ...payload, ownerWorkspace: true, automaticWorkPaused: true,
               catalogueImport: catalogueStatus(auth.state,startupPolicy.catalogue),
@@ -1930,7 +2081,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
               brief: { ...payload.brief, transient: true } }); return;
           }
           if (locks.has(auth.session.workspaceId) || auth.state.controlSignature === briefSourceSignature(auth.state)) {
-            send(res, 200, bootstrapPayload(auth.state, auth.user, auth.session.csrf)); return;
+            send(res, 200, withRehearsalMemory(bootstrapPayload(auth.state, auth.user, auth.session.csrf), auth, req)); return;
           }
           const payload = await withWorkspaceLock(auth.session.workspaceId, async () => {
             const state = await store.get(auth.session.workspaceId);
@@ -1945,7 +2096,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             if (controlChanged || !briefIdsBefore.has(payload.brief.id)) await store.save(auth.session.workspaceId, state);
             return payload;
           });
-          send(res, 200, payload);
+          send(res, 200, withRehearsalMemory(payload, auth, req));
           return;
         }
 
