@@ -1,0 +1,2519 @@
+diff --git a/saas/app.js b/saas/app.js
+index 8eadb45b1ab23263d3f2d91df53340c2cb4c5dd4..e97b38e3ed9f27918dcc095117a4409fcb400e3e 100644
+--- a/saas/app.js
++++ b/saas/app.js
+@@ -10,2 +10,24 @@
+   let shopifyRuntimeUI=null;
++  const generalPanel = document.getElementById('commander-questions');
++  function questionsEnabled() {
++    const session = state.session;
++    return session?.user?.role === 'owner' && !session.maintenance && !session.ownerWorkspace &&
++      !session.user.passwordChangeRequired && Date.parse(session.expiresAt) > Date.now() &&
++      !!session.workspace?.id && session.workspace.id === state.data?.workspace?.id &&
++      !!session.user.id && session.user.id === state.data?.user?.id && state.data.user.role === 'owner' &&
++      state.data.aiTeam?.some(agent => agent.id === 'commander' && agent.enabled === true);
++  }
++  // Keep session details, credentials and workspace data out of the panel.
++  const questionAttempts = new WeakMap();
++  function questionScope() {
++    if (!questionsEnabled() || !state.csrf || state.data.generalQuestionsEnabled !== true) return null;
++    if (!questionAttempts.has(state.session)) questionAttempts.set(state.session, new Map());
++    return questionAttempts.get(state.session);
++  }
++  const questions = generalPanel && window.RunvaraQuestions?.mount(generalPanel,
++    () => state.view === 'ai-team' && questionsEnabled(), { request, questionScope });
++  function hideQuestions() {
++    questions?.reset();
++    if (generalPanel) generalPanel.hidden = true;
++  }
+   function runtimeRenewalController(){return shopifyRuntimeUI ||= window.RunvaraShopifyRuntime?.create({request,getContext:()=>({session:state.session,closed:ownerWorkspaceClosed,view:state.view}),onAuthFailure:()=>closeOwnerWorkspace('Owner access could not be verified. Check your session.')});}
+@@ -666,2 +688,3 @@
+   function showLogin() {
++    hideQuestions();
+     parcel2goUI?.clear();
+@@ -801,2 +824,3 @@
+   async function loadSession() {
++    hideQuestions();
+     invalidateProductReadiness();
+@@ -827,2 +851,3 @@
+   async function loadBootstrap(options) {
++    hideQuestions();
+     invalidateProductReadiness();
+@@ -890,2 +915,3 @@
+   function setView(view) {
++    if (view !== 'ai-team') questions?.reset();
+     if (state.session?.ownerWorkspace && !ownerWorkspaceViews.has(view)) return;
+@@ -1906,2 +1932,4 @@
+   function renderAiTeam() {
++    if (questions && questionsEnabled()) generalPanel.hidden = false;
++    else hideQuestions();
+     const team = state.data.aiTeam || [];
+@@ -3639,2 +3667,3 @@
+   $('#commander-form').addEventListener('submit', async event => {
++    questions?.reset();
+     event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button'); const error = $('#commander-error'); error.textContent = ''; setBusy(button, true, 'Team working…');
+@@ -3645,3 +3674,6 @@
+       form.reset(); await loadBootstrap({ migrate: false }); setView('ai-team'); showMessage('Commander analysis: ' + run.workStatus + '. Evidence is recorded in Value & Work.');
+-    } catch (commandError) { error.textContent = commandError.message; }
++    } catch (commandError) {
++      if (commandError.code === 'COMMANDER_DISABLED' || [401, 403].includes(commandError.status)) hideQuestions();
++      error.textContent = commandError.message;
++    }
+     finally { form.closest('.command-card').setAttribute('aria-busy', 'false'); setBusy(button, false); }
+@@ -4144,5 +4176,6 @@
+   $('#refresh-audit').addEventListener('click', event => { const button = event.currentTarget; setBusy(button, true, 'Refreshing…'); loadAudit().catch(error => showMessage(error.message, 'error')).finally(() => setBusy(button, false)); });
+-  $('#logout').addEventListener('click', async () => { resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
++  $('#logout').addEventListener('click', async () => { hideQuestions(); resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
+   $('#show-password-change').addEventListener('click', () => $('#account-password-form').classList.toggle('hidden'));
+   $('#account-password-form').addEventListener('submit', async event => {
++    questions?.reset();
+     window.RunvaraConnections?.interruptContent('Password change started');
+@@ -4152,3 +4185,3 @@
+     event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button'); const error = form.querySelector('.form-error'); error.textContent = ''; setBusy(button, true, 'Updating…');
+-    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); resetBusinessGraph(); state.csrf = payload.csrf; resetSeoReview(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
++    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); hideQuestions(); resetBusinessGraph(); state.session = payload; state.csrf = payload.csrf; resetSeoReview(); renderAiTeam(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
+     catch (passwordError) { error.textContent = passwordError.message; }
+diff --git a/saas/commander-questions.js b/saas/commander-questions.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..585f94f4069c30670d9bab050a85866951b194f0
+--- /dev/null
++++ b/saas/commander-questions.js
+@@ -0,0 +1,300 @@
++(() => {
++  'use strict';
++  // No business data is passed here. Only the question typed in this panel
++  // can enter a fresh device session. Never use an automatic remote fallback.
++  const instructions = 'Answer the general question directly in plain English within 120 words. Explain the key reason or give one useful example. Say what you cannot verify or ask one clarifying question if needed. You have no business records, current sources or tools. Never invent sources, approvals or actions.';
++  const needsSources = /\b(?:today|tonight|tomorrow|yesterday|right now|this (?:week|month|year)|current(?:ly)?|latest|live|news|weather|exchange rate|stock price|who (?:is|won) (?:the )?(?:president|prime minister)|medical|diagnos\w*|dosage|legal advice|investment advice)\b/i;
++  const privateRequest = /\b(?:my|our|we|us)\b.*\b(?:orders?|customers?|stock|inventory|profit|revenue|sales|margin|spend|suppliers?|approvals?|payments?|invoices?|refunds?|shipments?|business|account|password)\b|\border\s*#?\s*\d+|\b(?:api key|password|access token|secret key)\b|\S+@\S+\.\S+/i;
++  const actionRequest = /(?:^|\b(?:and|then|please|can you|could you|will you)\s+|[;.!?,]\s*)(?:buy|pay|spend|place an? order|send|delete|approve|refund|publish|deploy|change prices?)\b/i;
++  const sensitive = /\b(?:api[_ -]?key|(?:access|refresh|auth|session)[_ -]?token|client[_ -]?secret|bearer\s+\S+|sk-[a-z0-9_-]{12,}|(?:customer|invoice|tracking|shipment|account|order|booking)\s*(?:(?:id|no\.?|number|ref(?:erence)?)\s*)?[:#=-]?\s*(?=[a-z0-9-]*\d)[a-z0-9-]{3,}|[a-z]{2}\d{9}gb)\b|#\d{3,}|\b(?:\d[ \-().]*){10,}\b|https?:\/\/\S+[?#]\S+/i;
++  const unavailable = 'On-device AI is unavailable. Your prompt is ready to review.';
++
++  function mount(panel, allowed, { request, questionScope } = {}) {
++    const input = panel.querySelector('#general-question');
++    const button = panel.querySelector('[data-ask]');
++    const answer = panel.querySelector('output');
++    const handoff = panel.querySelector('[data-handoff]');
++    // An older cached page must never break login or the business console.
++    if (!input || !button || !answer || !handoff) return null;
++    const preview = handoff.querySelector('#question-copy');
++    const share = handoff.querySelector('[data-share]');
++    const copy = handoff.querySelector('[data-copy]');
++    const feedback = handoff.querySelector('[data-feedback]');
++    const instructionsForDevice = handoff.querySelector('[data-instructions]');
++    const openChat = handoff.querySelector('a');
++    if (!preview || !share || !copy || !feedback || !instructionsForDevice || !openChat) return null;
++    const cloud = panel.querySelector('[data-cloud]');
++    const askCloud = cloud?.querySelector('[data-ask-cloud]');
++    let active, reviewed, offered;
++    const available = () => panel.open && !panel.hidden && allowed();
++
++    function busy(value) {
++      share.disabled = copy.disabled = button.disabled = value;
++      if (askCloud) askCloud.disabled = value;
++    }
++
++    function clear() {
++      active?.abort();
++      active = null;
++      answer.textContent = '';
++      handoff.hidden = true;
++      if (cloud) cloud.hidden = true;
++      offered = null;
++      reviewed = null;
++      preview.value = feedback.textContent = instructionsForDevice.textContent = '';
++      share.hidden = true;
++      busy(false);
++      panel.setAttribute('aria-busy', 'false');
++    }
++    function reset() {
++      clear();
++      input.value = '';
++      panel.open = false;
++    }
++    function manual(message, question, verify) {
++      answer.textContent = message;
++      const text = (verify
++        ? 'Check current primary sources, give dates and links, and flag uncertainty. '
++        : 'Answer briefly with one example if helpful. Flag uncertainty. ') + question;
++      reviewed = { question, text };
++      preview.value = text;
++      // Feature detection never opens a chooser or writes to the clipboard.
++      try {
++        share.hidden = !window.isSecureContext || typeof navigator.share !== 'function' ||
++          (typeof navigator.canShare === 'function' && !navigator.canShare({ text }));
++      } catch { share.hidden = true; }
++      instructionsForDevice.textContent = share.hidden
++        ? 'Copy the prompt, open ChatGPT and paste it into your chat.'
++        : 'Tap Share prompt and choose ChatGPT if listed. Otherwise copy the prompt and paste it into ChatGPT.';
++      handoff.hidden = false;
++      if (!verify) offerCloud(question);
++    }
++
++    function offerCloud(question) {
++      if (!askCloud || !available() || !window.isSecureContext || !crypto.subtle || !crypto.randomUUID ||
++          typeof request !== 'function' || !window.RunvaraAllowQuestion?.(question)) return;
++      const scope = questionScope?.();
++      if (!scope) return;
++      offered = { question, scope };
++      askCloud.textContent = 'Ask Runvara';
++      cloud.hidden = false;
++    }
++
++    // A timed-out POST can still incur a charge. Remember only a digest and
++    // the job reference for this session. A second click may only read status.
++    async function sendCloud() {
++      if (active || askCloud.disabled || !offered || cloud.hidden) return;
++      const draft = offered, { question, scope } = draft;
++      const current = () => offered === draft && available() && !cloud.hidden &&
++        input.value.trim() === question && scope === questionScope() && window.RunvaraAllowQuestion?.(question);
++      if (!current()) return clear();
++      const controller = new AbortController(), { signal } = controller;
++      const isCurrent = () => active === controller && !signal.aborted && current();
++      const deadline = setTimeout(() => controller.abort(), 30000);
++      active = controller;
++      busy(true);
++      panel.setAttribute('aria-busy', 'true');
++      answer.textContent = 'Checking your question…';
++      let jobId, submitted = false;
++      try {
++        const bytes = new TextEncoder().encode(question);
++        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join('.');
++        if (!isCurrent()) return;
++        if (scope.has(digest)) {
++          submitted = true;
++          jobId = scope.get(digest);
++          if (!jobId) return;
++        } else {
++          const requestId = crypto.randomUUID();
++          scope.set(digest, null);
++          submitted = true;
++          answer.textContent = 'Sending your question to Runvara…';
++          const job = await request('/api/agents/questions', {
++            method: 'POST', body: JSON.stringify({ question, requestId }), signal, isCurrent
++          });
++          if (!['queued', 'running', 'answered', 'unavailable'].includes(job?.status) || typeof job.jobId !== 'string' ||
++              !/^job_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(job.jobId)) return;
++          jobId = job.jobId;
++          scope.set(digest, jobId);
++        }
++        if (!isCurrent()) return;
++        answer.textContent = 'Waiting for the answer…';
++        for (let attempt = 0; attempt < 12 && isCurrent(); attempt++) {
++          if (attempt) await new Promise(resolve => {
++            const timer = setTimeout(done, 2000);
++            function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); }
++            signal.addEventListener('abort', done, { once: true });
++          });
++          if (!isCurrent()) return;
++          const result = await request('/api/agents/questions/' + jobId, { method: 'GET', signal, isCurrent });
++          if (!isCurrent() || result?.jobId !== jobId) return;
++          if (result.status === 'answered' && typeof result.answer === 'string' &&
++              result.answer.trim() && result.answer.length <= 2500) {
++            clear();
++            answer.textContent = 'Runvara · OpenAI · Unverified answer\n' + result.answer.trim();
++            return;
++          }
++          if (result.status === 'unavailable') {
++            clear();
++            answer.textContent = 'Runvara couldn’t provide an answer. No retry was sent.';
++            return;
++          }
++          if (!['queued', 'running'].includes(result.status)) return;
++        }
++      } catch {
++        // Never copy provider errors to the page or resubmit after a lost reply.
++      } finally {
++        clearTimeout(deadline);
++        if (active === controller) {
++          if (!current()) clear();
++          else {
++            active = null;
++            busy(false);
++            panel.setAttribute('aria-busy', 'false');
++            cloud.hidden = !jobId;
++            askCloud.textContent = 'Check answer';
++            answer.textContent = jobId ? 'Answer pending. Check again without sending another question.'
++              : submitted ? 'Submission unconfirmed. It may use credit. No retry was sent.' : 'Couldn’t prepare this question. Nothing was sent.';
++          }
++        }
++      }
++    }
++
++    function matches(draft) {
++      return draft && reviewed === draft && available() && !handoff.hidden &&
++        input.value.trim() === draft.question && preview.value === draft.text;
++    }
++
++    // Invoke native APIs on the user's tap only. Never include an app URL,
++    // tenant data or earlier messages. A cancelled share must not trigger copy.
++    async function transfer(useShare) {
++      const draft = reviewed;
++      if (!matches(draft)) return clear();
++      if (copy.disabled || (useShare && share.hidden)) return;
++      feedback.textContent = '';
++      busy(true);
++      let message;
++      try {
++        if (useShare) {
++          await navigator.share({ text: draft.text });
++          message = 'Check the selected app to continue.';
++        } else {
++          if (!window.isSecureContext || typeof navigator.clipboard?.writeText !== 'function') throw new Error();
++          await navigator.clipboard.writeText(draft.text);
++          message = 'Copied. Open ChatGPT and paste the prompt into your chat.';
++        }
++      } catch (error) {
++        if (useShare) {
++          message = error?.name === 'AbortError'
++            ? 'Sharing cancelled or no apps available. Your prompt is still here.'
++            : 'Sharing is unavailable here. Try Copy prompt.';
++        } else if (matches(draft)) {
++          preview.focus();
++          preview.select();
++          message = 'Use your device’s Copy command on the selected text, then paste it into ChatGPT.';
++        }
++      } finally {
++        if (reviewed === draft) {
++          if (matches(draft)) {
++            busy(false);
++            feedback.textContent = message;
++          } else clear();
++        }
++      }
++    }
++    async function ask() {
++      if (active || button.disabled || !available()) return;
++      clear();
++      const question = input.value.trim();
++      if (!question || question.length > 1000) {
++        answer.textContent = 'Enter a question of up to 1,000 characters.';
++        return;
++      }
++      if (typeof window.RunvaraCalculate !== 'function') {
++        answer.textContent = 'The calculator has not loaded. Please refresh the page.';
++        return;
++      }
++      const calculation = window.RunvaraCalculate(question);
++      if (calculation) {
++        answer.textContent = 'Calculated on this device · ' + calculation;
++        return;
++      }
++      const normalized = question.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ');
++      if (actionRequest.test(normalized)) {
++        answer.textContent = 'No action was taken. Use the business command box for requests that need review.';
++        return;
++      }
++      if (privateRequest.test(normalized) || sensitive.test(normalized)) {
++        answer.textContent = 'Keep private details out of general questions. Use the business command box for workspace records.';
++        return;
++      }
++      if (needsSources.test(normalized)) {
++        manual('This needs a reliable source. No live search has run.', question, true);
++        return;
++      }
++      const model = window.LanguageModel;
++      if (!window.isSecureContext || typeof model?.availability !== 'function' || typeof model.create !== 'function') {
++        manual(unavailable, question, false);
++        return;
++      }
++      const controller = new AbortController();
++      active = controller;
++      const signal = controller.signal;
++      const current = () => active === controller && available() && input.value.trim() === question;
++      const options = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
++      let session;
++      button.disabled = true;
++      panel.setAttribute('aria-busy', 'true');
++      answer.textContent = 'Checking the model on this device…';
++      const timer = setTimeout(() => {
++        if (active !== controller) return;
++        const show = current();
++        clear();
++        if (show) manual('The device took too long. No retry was made.', question, false);
++      }, 20000);
++      signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
++      try {
++        const status = await model.availability(options);
++        if (!current()) return;
++        if (status !== 'available') return manual(unavailable, question, false);
++        session = await model.create({ ...options, signal, initialPrompts: [{ role: 'system', content: instructions }] });
++        if (!current()) return;
++        answer.textContent = 'Answering on this device…';
++        const reply = await session.prompt(question, { signal });
++        if (!current()) return;
++        if (typeof reply !== 'string' || !reply.trim() || reply.length > 2500) {
++          manual('The model did not return a usable short answer.', question, false);
++          return;
++        }
++        answer.textContent = 'Device AI · Unverified answer\n' + reply.trim();
++        offerCloud(question);
++      } catch {
++        if (current()) manual(unavailable, question, false);
++      } finally {
++        clearTimeout(timer);
++        try { session?.destroy(); } catch { /* The abort may have already closed it. */ }
++        if (active === controller) {
++          active = null;
++          button.disabled = false;
++          panel.setAttribute('aria-busy', 'false');
++        }
++      }
++    }
++    button.addEventListener('click', ask);
++    askCloud?.addEventListener('click', sendCloud);
++    panel.addEventListener('toggle', () => { if (!panel.open) reset(); });
++    input.addEventListener('input', clear);
++    input.addEventListener('keydown', e => {
++      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); }
++    });
++    preview.addEventListener('focus', () => preview.select());
++    share.addEventListener('click', () => transfer(true));
++    copy.addEventListener('click', () => transfer(false));
++    openChat.addEventListener('click', event => {
++      if (!matches(reviewed)) { event.preventDefault(); clear(); }
++    });
++    window.addEventListener('pagehide', reset);
++    return { reset };
++  }
++  window.RunvaraQuestions = Object.freeze({ mount });
++})();
+diff --git a/saas/index.html b/saas/index.html
+index 6fe9b746d471be79bff58ea470af2527055b739d..3c52a874b841905abddeab489f47ff3fc48a926d 100644
+--- a/saas/index.html
++++ b/saas/index.html
+@@ -9,3 +9,3 @@
+   <link rel="icon" href="/favicon.svg?v=6.15.2" type="image/svg+xml">
+-  <link rel="stylesheet" href="/styles.css?v=6.15.2-command-pulse-v1">
++  <link rel="stylesheet" href="/styles.css?v=6.15.2-command-pulse-v2">
+ </head>
+@@ -369,2 +369,30 @@
+           <div id="commander-result" class="commander-result hidden" role="region" aria-label="Commander brief" aria-live="polite"></div>
++          <details id="commander-questions" hidden>
++            <summary>General question <span class="tag neutral">Device first</span></summary>
++            <div class="question-content">
++              <label for="general-question">What would you like to know?</label>
++              <p class="console-help" id="question-help">Try “30% of £40” or ask a general question. If this device can’t answer, you can choose to continue in ChatGPT. Leave out private details.</p>
++              <textarea id="general-question" rows="2" maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="question-help" placeholder="How does a gearbox work?"></textarea>
++              <button data-ask class="primary" type="button">Ask on this device</button>
++              <output for="general-question" aria-live="polite"></output>
++              <div data-cloud hidden>
++                <p id="question-cost" class="console-help">Runvara sends your question to OpenAI without workspace records. This may use API credit. Remove private details first.</p>
++                <div class="question-actions">
++                  <button type="button" class="primary" data-ask-cloud aria-describedby="question-cost">Ask Runvara</button>
++                </div>
++              </div>
++              <div data-handoff hidden>
++                <label for="question-copy">Continue in ChatGPT</label>
++                <p class="console-help" id="question-review">Check the text for private details. Edit your question above to change it.</p>
++                <textarea id="question-copy" rows="5" aria-describedby="question-review" autocomplete="off" spellcheck="false" readonly></textarea>
++                <p data-instructions class="console-help"></p>
++                <div class="question-actions">
++                  <button type="button" class="primary" data-share hidden>Share prompt</button>
++                  <button type="button" class="secondary" data-copy>Copy prompt</button>
++                  <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT ↗</a>
++                </div>
++                <p data-feedback role="status" aria-live="polite" aria-atomic="true"></p>
++              </div>
++            </div>
++          </details>
+         </article>
+@@ -704,2 +732,4 @@
+   <script src="/presentation.js?v=6.15.2"></script>
++  <script type="module" src="/commander-calculator.mjs?v=2"></script>
++  <script src="/commander-questions.js?v=3"></script>
+   <script src="/connections-ui.js?v=6.15.2"></script>
+diff --git a/saas/server/lib/agent-ops.mjs b/saas/server/lib/agent-ops.mjs
+index 0eab5014a8ad3c4622c34d8b350e87b1253e1c59..0ec34588833fc64a225b2f28b4350a8762e32932 100644
+--- a/saas/server/lib/agent-ops.mjs
++++ b/saas/server/lib/agent-ops.mjs
+@@ -1,3 +1,5 @@
+ import crypto from 'node:crypto';
++import { questionJob, makeQuestionJob, verifyEnqueue, runQuestion, readQuestionResult } from './general-question.mjs';
+ import { AGENT_DEFINITIONS, recordAgentRun, runCommander } from './agents.mjs';
++import { checkCommandLength } from './commander-routing.mjs';
+ import { CONNECTORS, isShopifyOrderSourceFailure, shopifyOrderReadHold, orderReadHeld, shopifyOrderReadBudgetExhausted } from './connection-centre.mjs';
+@@ -145,3 +147,3 @@ function normalizeJob(input, workspaceId, actor, state) {
+   if (type === 'agent_command') {
+-    payload.command = safeText(payload.command, 1000);
++    payload.command = checkCommandLength(payload.command);
+     if (!payload.command) throw Object.assign(new Error('Command required'), { status:400, code:'COMMAND_REQUIRED' });
+@@ -156,2 +158,3 @@ function normalizeJob(input, workspaceId, actor, state) {
+   const idempotencyKey = safeText(input?.idempotencyKey, 180) || `${type}:${provider || 'none'}:${crypto.randomUUID()}`;
++  if (questionJob(payload, idempotencyKey)) throw Object.assign(new Error('Use the owner question panel'), {status:400,code:'GENERAL_QUESTION_DEDICATED_ROUTE_REQUIRED'});
+   const settings = ensureAgentOps(state);
+@@ -356,2 +359,15 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+   async function enqueue(workspaceId, input, actor = 'system') {
++    return enqueueWork(workspaceId, input, actor);
++  }
++
++  async function enqueueQuestion(workspaceId, body, auth) {
++    return enqueueWork(workspaceId, body, auth.actorId, auth);
++  }
++
++  async function questionStatus(workspaceId, jobId, auth) {
++    const job = await store.getAgentJob(workspaceId, jobId, { includeReport:true });
++    return readQuestionResult(env, workspaceId, jobId, job, auth);
++  }
++
++  async function enqueueWork(workspaceId, input, actor, questionAuth = null) {
+     const queued = await withWorkspaceLock(workspaceId, async () => {
+@@ -361,3 +377,7 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+       if (!settings.enabled || settings.paused) throw Object.assign(new Error('Agent operations are paused'), { status:409, code:'AGENT_OPS_PAUSED' });
+-      const job = normalizeJob(input, workspaceId, actor, state);
++      const job = questionAuth ? makeQuestionJob(state, workspaceId, questionAuth, input, env, aiProvider, {
++        id:'job_' + crypto.randomUUID(), workspaceId, type:'agent_command', provider:null, status:'queued', attempts:0,
++        priority:AGENT_JOB_TYPES.agent_command.priority, aiUnits:AGENT_JOB_TYPES.agent_command.aiUnits,
++        concurrencyLimit:settings.maxConcurrentJobs, availableAt:nowIso(), createdAt:nowIso(), updatedAt:nowIso()
++      }) : normalizeJob(input, workspaceId, actor, state);
+       if (job.aiUnits > 0) {
+@@ -371,5 +391,9 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+       const queued = await store.enqueueAgentJob(workspaceId, job);
+-      addAudit(state, { type:'agent_job_queued', actor, detail:{ jobId:queued.id, type:queued.type, provider:queued.provider, priority:queued.priority } });
+-      await store.save(workspaceId, state);
+-      return queued;
++      const receipt = questionAuth ? verifyEnqueue(env, queued, job, questionAuth, input) : queued;
++      if (!questionAuth || queued.id === job.id) {
++        addAudit(state, { type:'agent_job_queued', actor, detail:{ jobId:queued.id, type:queued.type, provider:queued.provider,
++          priority:queued.priority, ...(questionAuth ? { purpose:'general_question' } : {}) } });
++        await store.save(workspaceId, state);
++      }
++      return receipt;
+     });
+@@ -421,6 +445,10 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+       let result;
+-      if (job.type === 'agent_command') {
++      const jobContext = Object.freeze({workspaceId,jobId:job.id,type:job.type,status:job.status,
++        workerId:job.worker_id === workerId ? workerId : null,attempt:job.attempts,leaseUntil:job.lease_until,createdAt:job.created_at});
++      if (questionJob(payload, job.idempotency_key)) {
++        result = await runQuestion({state, job, jobContext, env, aiProvider, now, aiEffects, store});
++      } else if (job.type === 'agent_command') {
+         const runId = `agent_run_${crypto.randomUUID()}`;
+         recordWork(state, { id:runId, title:safeText(payload.command,1000), source:'agent-ops', status:'IN PROGRESS', evidence:[] });
+-        const run = await runCommander(state, safeText(payload.command,1000), {
++        const run = await runCommander(state, checkCommandLength(payload.command), {
+           actor:job.actor || 'agent-ops', runId,
+@@ -431,7 +459,11 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+         let aiEnhancement={used:false,reason:'PROVIDER_NOT_CONFIGURED',route};
+-        if (aiProvider) {
++        // A job queued before this routing change can carry a paid route.
++        // Retain its original audit fields but never dispatch a local answer.
++        if (run.localOnly) {
++          aiEnhancement = { used: false, reason: 'LOCAL_ANALYSIS', route,
++            effects: { submissionAttempts: 0, confirmedSubmissions: 0, uncertainSubmissions: 0, usageStatus: 'none' } };
++        } else if (aiProvider) {
+           try {
+             aiEnhancement=await aiProvider.enhanceCommander({workspaceId,jobId:job.id,route,command:safeText(payload.command,1000),run,state,
+-              jobContext:Object.freeze({workspaceId,jobId:job.id,type:job.type,status:job.status,
+-                workerId:job.worker_id === workerId ? workerId : null,attempt:job.attempts,leaseUntil:job.lease_until,createdAt:job.created_at})});
++              jobContext});
+           } catch(error) {
+@@ -624,3 +656,7 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+     const aiSettings = state ? publicAiSettings(ensureAiEconomics(state)) : null;
+-    const jobs = await store.listAgentJobs(workspaceId, 100);
++    const jobs = (await store.listAgentJobs(workspaceId, 100)).map(job => {
++      if (!questionJob(job.payload, job.idempotency_key)) return job;
++      const { payload, result, idempotency_key, ...summary } = job;
++      return summary;
++    });
+     const usage = await store.agentOpsUsage(workspaceId, new Date().toISOString().slice(0,10));
+@@ -636,2 +672,3 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+     const existing = await store.getAgentJob(workspaceId, jobId);
++    if (questionJob(existing?.payload, existing?.idempotency_key)) throw objectiveError('GENERAL_QUESTION_RETRY_DISABLED');
+     if (existing?.type === 'objective_prepare') {
+@@ -748,3 +785,3 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock,
+ 
+-  return { enqueue, enqueueObjectiveReview, objectiveReview, retry, configureWorkspace, tick, start, stop, drain, get status() { return Object.freeze({ ...status }); }, workspaceSnapshot, fleetSnapshot, workerId };
++  return { enqueue, enqueueQuestion, questionStatus, enqueueObjectiveReview, objectiveReview, retry, configureWorkspace, tick, start, stop, drain, get status() { return Object.freeze({ ...status }); }, workspaceSnapshot, fleetSnapshot, workerId };
+ }
+diff --git a/saas/server/lib/agents.mjs b/saas/server/lib/agents.mjs
+index 4e74b560e322087dcea53f6396e7235148983d2e..7915531c9995dc7035c4e8dd478e309574c7c953 100644
+--- a/saas/server/lib/agents.mjs
++++ b/saas/server/lib/agents.mjs
+@@ -6,2 +6,3 @@ import { ensureControl } from './control.mjs';
+ import { recordWork } from './events.mjs';
++import { planCommanderCommand } from './commander-routing.mjs';
+ 
+@@ -26,25 +27,8 @@ export function defaultAgentSettings() {
+ export function routeCommand(command) {
+-  const input = safeText(command, 1000).toLowerCase();
+-  if (!input) throw Object.assign(new Error('Enter a command for the AI Team'), { status: 400, code: 'COMMAND_REQUIRED' });
+-  const selected = new Set();
+-  const matches = (pattern, agents) => { if (pattern.test(input)) agents.forEach(id => selected.add(id)); };
+-  matches(/broken|health|failed|failure|error|warning|credential|login|system|integration|what.?s wrong/, ['health_watch']);
+-  matches(/stock|inventory|reorder|need next week|running out/, ['stock']);
+-  matches(/price|pricing|margin|underpriced|overpriced|competitor/, ['pricing']);
+-  matches(/profit|money|revenue|vat|fee|cash|cost|wasted/, ['finance', 'pricing', 'sales']);
+-  matches(/ebay|listing|promoted/, ['ebay']);
+-  matches(/shopify|store|checkout|collection/, ['shopify']);
+-  matches(/seo|google|ranking|keyword|index|backlink/, ['seo']);
+-  matches(/market|campaign|social|advert|promotion/, ['marketing']);
+-  matches(/customer|message|complaint|refund|delivery|damaged/, ['customer_service']);
+-  matches(/sales|conversion|upsell|bundle|b2b|channel/, ['sales']);
+-  matches(/supplier|purchase|order stock|lead time|moq/, ['supplier']);
+-  matches(/operation|shipping|fulfil|fulfill|dispatch|automation|autopilot/, ['operations']);
+-  matches(/risk|approval|compliance|security|spend|refund|publish|delete/, ['compliance']);
+-  matches(/new product|product scout|worth selling|product gate/, ['product_scout', 'supplier', 'pricing', 'seo', 'ebay', 'finance']);
+-  if (/sort packsmart|today.?s priorit|daily brief|check everything|full audit|business health/.test(input)) {
+-    ['health_watch', 'finance', 'stock', 'pricing', 'shopify', 'ebay', 'sales'].forEach(id => selected.add(id));
+-  }
+-  if (!selected.size) ['health_watch', 'finance', 'stock', 'sales'].forEach(id => selected.add(id));
+-  return [...selected];
++  return commanderPlan(command).agentIds;
++}
++
++function commanderPlan(command) {
++  if (!safeText(command, 1000)) throw Object.assign(new Error('Enter a command for the AI Team'), { status: 400, code: 'COMMAND_REQUIRED' });
++  return planCommanderCommand(command);
+ }
+@@ -110,4 +94,17 @@ export function runSpecialist(agentId, state, options = {}) {
+       return result(agentId, metrics.openOrders ? 'Warning' : 'Idle', metrics.openOrders === null ? 'Open-order evidence is unavailable.' : `${metrics.openOrders} retained open orders need operational review; ${metrics.last30d.unknownFulfillmentOrders} have unknown fulfilment status. Source-period coverage is unverified.`, { orders: metrics.customerServiceItems, exceptions: (state.exceptions || []).filter(item => ['open', 'acknowledged'].includes(item.status)).map(({ id, title, severity }) => ({ id, title, severity })) }, 0.8);
+-    case 'compliance':
++    case 'compliance': {
++      const scope = options.commanderPlan;
++      if (scope?.customerData || scope?.spending || scope?.approvals) {
++        const findings = [];
++        const data = { externalWritesEnabled: false };
++        if (scope.approvals) {
++          data.approvalIds = (state.approvals || []).filter(item => item.status === 'pending').map(item => item.id);
++          findings.push(`${data.approvalIds.length} approvals are pending.`);
++        }
++        if (scope.spending) findings.push("Spending requires the workspace owner's approval. The available budget is unverified in this review.");
++        if (scope.customerData) findings.push('This review establishes no permission to disclose customer records.');
++        return result(agentId, data.approvalIds?.length ? 'Warning' : 'Idle', findings.join(' '), data, 1);
++      }
+       return result(agentId, metrics.pendingApprovals ? 'Warning' : 'Idle', `${metrics.pendingApprovals} approvals are pending. Spending and risky external actions require the workspace owner's decision.`, { approvalIds: (state.approvals || []).filter(item => item.status === 'pending').map(item => item.id), externalWritesEnabled: false }, 1);
++    }
+     default:
+@@ -120,6 +117,18 @@ export async function runCommander(state, command, options = {}) {
+   const startedAt = nowIso(options.now);
+-  const agentIds = routeCommand(command);
++  const plan = commanderPlan(command);
++  const agentIds = plan.agentIds;
+   const settings = { ...defaultAgentSettings(), ...state.agentSettings };
+   if (settings.commander?.enabled === false) throw Object.assign(new Error('Commander is disabled'), { status: 409, code: 'COMMANDER_DISABLED' });
+-  const metrics = deriveOperations(state, options);
++  if (plan.answer != null) {
++    const id = options.runId || ('agent_run_' + crypto.randomUUID());
++    return {
++      id, command: safeText(command, 1000),
++      startedAt, completedAt: nowIso(), calculationVersion: OPERATIONS_CALCULATION_VERSION,
++      status: 'Completed', workStatus: 'COMPLETED', summary: plan.answer, resultKind: 'calculation',
++      localOnly: true, executedExternally: false, modelCalls: 0, approvalId: null,
++      priorities: [], urgentRisks: [], conflicts: [], results: [], routedAgents: [], decisionContext: [],
++      evidence: [{ type: 'local_calculation', id, detail: 'Fixed-point calculator v1 returned ' + plan.answer }]
++    };
++  }
++  const metrics = agentIds.length ? deriveOperations(state, options) : null;
+   const specialistResults = await Promise.all(agentIds.map(async agentId => {
+@@ -127,3 +136,3 @@ export async function runCommander(state, command, options = {}) {
+     try {
+-      const output = await (options.specialist || runSpecialist)(agentId, state, { ...options, metrics });
++      const output = await (options.specialist || runSpecialist)(agentId, state, { ...options, metrics, commanderPlan: plan });
+       return { ...output, autonomy: settings[agentId]?.autonomy ?? 1, workStatus: output.status === 'Failed' ? 'FAILED' : 'COMPLETED', evidence: [{ type: 'workspace_analysis', id: state.workspace.id, detail: `Analysis of recorded ${agentId} data; no external action executed.` }] };
+@@ -135,4 +144,7 @@ export async function runCommander(state, command, options = {}) {
+   const priorities = specialistResults.filter(item => item.status !== 'Idle' && item.autonomy > 0 && settings.commander.autonomy > 0).sort((a, b) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 5).map(item => ({ agentId: item.agentId, action: item.finding }));
+-  const decisions = state.decisions.filter(item => item.status === 'active');
+-  const conflicts = metrics.stockRiskItems.filter(item => metrics.lowMarginItems.some(row => row.sku === item.sku)).map(item => ({ sku: item.sku, agents: ['stock', 'pricing'], reason: 'Replenishment is suggested while recorded margins are below target.', resolution: 'Resolve margin and demand assumptions before approving a supplier order.' }));
++  const localOnly = plan.requestedTier === 'deterministic';
++  const decisions = !localOnly && agentIds.length ? state.decisions.filter(item => item.status === 'active') : [];
++  const conflicts = agentIds.includes('stock') && agentIds.includes('pricing')
++    ? metrics.stockRiskItems.filter(item => metrics.lowMarginItems.some(row => row.sku === item.sku)).map(item => ({ sku: item.sku, agents: ['stock', 'pricing'], reason: 'Replenishment is suggested while recorded margins are below target.', resolution: 'Resolve margin and demand assumptions before approving a supplier order.' }))
++    : [];
+   let proposedType = null;
+@@ -140,3 +152,8 @@ export async function runCommander(state, command, options = {}) {
+   if (/\b(issue|send|make|process)\b.*\brefund\b/i.test(command)) proposedType = 'refund';
+-  if (/\b(spend|pay|buy|purchase)\b/i.test(command)) proposedType ||= 'spend_money';
++  // Only exempt a complete noun-only review. A second clause, amount or
++  // ambiguous action still follows the existing approval path.
++  const question = String(command).trim();
++  const spendReportOnly = /^(?:please\s+)?(?:(?:deep|full)\s+)?(?:review|audit|check|show|list|what (?:is|are))\s+(?:(?:me|of|the|our|my|monthly|current|total|ad)\s+)*spend(?:\s+(?:limits?|caps?|approvals?|reports?))?[?.!]*$/i.test(question)
++    || /^how much (?:money )?(?:did|can|could|may|should) (?:we|i) spend(?: (?:today|yesterday|(?:this|last) (?:week|month|year)))?[?.!]*$/i.test(question);
++  if (!spendReportOnly && /\b(spend|pay|buy|purchase)\b/i.test(command)) proposedType ||= 'spend_money';
+   if (/\b(change|raise|reduce|set|increase|decrease)\b.*\bprice/i.test(command)) proposedType = 'major_price_change';
+@@ -156,3 +173,5 @@ export async function runCommander(state, command, options = {}) {
+     startedAt, calculationVersion: OPERATIONS_CALCULATION_VERSION, completedAt: nowIso(), status: specialistResults.some(item => item.status === 'Failed') ? 'Warning' : 'Completed',
+-    summary: specialistResults.map(item => item.finding).filter(Boolean).join(' '), priorities,
++    summary: agentIds.length ? specialistResults.map(item => item.finding).filter(Boolean).join(' ')
++      : 'Please name the subject for a business review, or use General question for other topics.', priorities,
++    ...(localOnly ? { localOnly: true } : {}),
+     urgentRisks: issues.filter(item => ['HIGH', 'CRITICAL'].includes(item.severity)), results: specialistResults,
+diff --git a/saas/server/lib/ai-economics.mjs b/saas/server/lib/ai-economics.mjs
+index 74e7edcef5fde0eca4f6513166f3c52d3a105ef9..a9b83e484e4c7a23f6958df51ecacf69704122cc 100644
+--- a/saas/server/lib/ai-economics.mjs
++++ b/saas/server/lib/ai-economics.mjs
+@@ -1,2 +1,3 @@
+ import crypto from 'node:crypto';
++import { planCommanderCommand } from './commander-routing.mjs';
+ 
+@@ -71,3 +72,4 @@ function requestedTier(jobType,payload={}) {
+   if (['connection_sync','connection_doctor'].includes(jobType)) return 'deterministic';
+-  if (jobType === 'marketing_plan') return 'economy';
++  if (jobType === 'marketing_plan' || jobType === 'general_question') return 'economy';
++  if (jobType === 'agent_command') return planCommanderCommand(payload.command).requestedTier;
+   const command=String(payload.command||'').toLowerCase();
+diff --git a/saas/server/lib/ai-provider.mjs b/saas/server/lib/ai-provider.mjs
+index a50fa9fa8d50b46f27d4b555cf4d531b35508f8e..29cd330c45613acf2dac0b8e8bc95d9205cc5294 100644
+--- a/saas/server/lib/ai-provider.mjs
++++ b/saas/server/lib/ai-provider.mjs
+@@ -4,3 +4,4 @@ import { futureAllowanceEffects } from './future-allowance.mjs';
+ import { routeOperatorBrief } from './operator-brief-routing.mjs';
+-import { OPERATOR_BRIEF_ADAPTER, OPERATOR_BRIEF_SHAPE, OPERATOR_BRIEF_ENDPOINT,
++import { allowedGeneralQuestion, containsPrivateDetails } from './commander-calculator.mjs';
++import { OPERATOR_BRIEF_ADAPTER, OPERATOR_BRIEF_SHAPE, OPERATOR_BRIEF_ENDPOINT, GENERAL_QUESTION_SHAPE, generalQuestionPolicy,
+   briefDigest, briefSafeCode, briefUsageReceipt, briefExecutionAllowed, operatorBriefPolicy, validBriefJob } from './operator-brief-policy.mjs';
+@@ -28,2 +29,9 @@ function outputText(body) {
+ 
++// No access to the workspace, Commander run, prior messages, or tools.
++function questionBody(model, question, outputTokens) {
++  return JSON.stringify({ model,
++    instructions: 'Answer the general question in plain English in up to 150 words. Give a useful example when relevant. You have no workspace data, live sources or tools. Say what you cannot verify. Never claim to access private records, approve a request or perform an action. Do not request personal details or credentials.',
++    input: question, max_output_tokens: outputTokens, reasoning: { effort: 'low' }, store: false });
++}
++
+ function requestBody(workspaceId, route, command, run, outputTokens) {
+@@ -92,2 +100,3 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+     return { apiKey, enabled: truthy(env.RUNVARA_OPENAI_ENABLED) && apiKey.length >= 20,
++      questionsEnabled: env.RUNVARA_GENERAL_QUESTIONS_ENABLED === 'true' && !readRoutingEvidence,
+       futureAllowanceEnabled: truthy(env.RUNVARA_AI_FUTURE_ALLOWANCE_ENABLED),
+@@ -101,4 +110,29 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+ 
+-  async function enhanceCommander({ workspaceId, jobId, jobContext, route: proposedRoute, command, run, state }) {
++  const durableUsage = () => store?.provider === 'supabase' && typeof store.reserveProviderUsage === 'function'
++    && typeof store.settleProviderUsage === 'function' && typeof store.getOperatorBriefContext === 'function';
++  const supported = route => route?.provider === 'openai' && typeof route.model === 'string'
++    && Object.hasOwn(AI_MODEL_CATALOG, route.model) && AI_MODEL_CATALOG[route.model].provider === 'openai';
++  const workerEnabled = (state, general) => (!general || state?.agentSettings?.commander?.enabled === true)
++    && briefExecutionAllowed({ agentOpsEnabled: state?.agentOps?.enabled,
++      agentOpsPaused: state?.agentOps?.paused, commanderEnabled: state?.agentSettings?.commander?.enabled });
++
++  // Configuration only. Neither reserves capacity nor grants admission.
++  function generalQuestionAvailable({ state, workspaceId, route } = {}) {
++    try {
++      const config = configuration();
++      return config.enabled && config.questionsEnabled && supported(route) && durableUsage() && workerEnabled(state, true)
++        && generalQuestionPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens,
++          endpoint: config.endpoint, now: now() }).allowed;
++    } catch { return false; }
++  }
++
++  // The worker selects the operation by method. No caller-supplied payload
++  // field can turn a business brief into a general question or vice versa.
++  const enhanceCommander = input => dispatch(input, OPERATOR_BRIEF_SHAPE);
++  const answerGeneralQuestion = input => dispatch(input, GENERAL_QUESTION_SHAPE);
++  async function dispatch({ workspaceId, jobId, jobContext, route: proposedRoute, command, run, question, state, verifyOwner, expiresAt }, shape) {
++    const general = shape === GENERAL_QUESTION_SHAPE;
++    const readPolicy = general ? generalQuestionPolicy : operatorBriefPolicy;
+     const route = Object.freeze({ provider: proposedRoute?.provider, model: proposedRoute?.model, tier: proposedRoute?.tier });
++    const serialize = tokens => general ? questionBody(route.model, question, tokens) : requestBody(workspaceId, route, command, run, tokens);
+     const outcome = effects();
+@@ -108,11 +142,14 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+     if (!config.enabled) return result('PROVIDER_NOT_CONFIGURED');
++    if (!general && containsPrivateDetails(command)) return result('AI_PRIVATE_COMMAND_LOCAL_ONLY');
++    if (general && !config.questionsEnabled) return result('AI_GENERAL_QUESTIONS_DISABLED');
++    if (general && (typeof verifyOwner !== 'function' || !Number.isSafeInteger(expiresAt) || now() >= expiresAt))
++      return result('AI_QUESTION_OWNER_UNVERIFIED');
++    if (general && !allowedGeneralQuestion(question)) return result('AI_GENERAL_QUESTION_INVALID');
+     if (state?.aiEconomics?.governance?.futureAllowance !== undefined && !config.futureAllowanceEnabled) return result('AI_FUTURE_ALLOWANCE_DISABLED');
+-    if (route?.provider !== 'openai' || !AI_MODEL_CATALOG[route?.model] || AI_MODEL_CATALOG[route.model].provider !== 'openai') return result('ROUTE_NOT_SUPPORTED');
+-    if (store?.provider !== 'supabase' || typeof store.reserveProviderUsage !== 'function'
+-      || typeof store.settleProviderUsage !== 'function' || typeof store.getOperatorBriefContext !== 'function') return result('AI_USAGE_DURABLE_STORE_REQUIRED');
++    if (!supported(route)) return result('ROUTE_NOT_SUPPORTED');
++    if (!durableUsage()) return result('AI_USAGE_DURABLE_STORE_REQUIRED');
+     if (!validBriefJob(jobContext, workspaceId, jobId, now())) return result('AI_JOB_LEASE_INVALID');
+-    if (!briefExecutionAllowed({ agentOpsEnabled: state?.agentOps?.enabled, agentOpsPaused: state?.agentOps?.paused,
+-      commanderEnabled: state?.agentSettings?.commander?.enabled })) return result('AI_WORKER_POLICY_BLOCKED');
++    if (!workerEnabled(state, general)) return result('AI_WORKER_POLICY_BLOCKED');
+     const job = Object.freeze({ ...jobContext });
+-    const policy = operatorBriefPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens, endpoint: config.endpoint, now: now() });
++    const policy = readPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens, endpoint: config.endpoint, now: now() });
+     if (!policy.allowed) return result(policy.reason);
+@@ -122,4 +159,4 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+     if (Date.parse(job.createdAt) < policy.jobNotBefore) return result('AI_LEGACY_JOB_DISPATCH_UNVERIFIED');
+-    let deadline = Math.min(policy.validUntil, Date.parse(job.leaseUntil));
+-    const body = requestBody(workspaceId, route, command, run, config.outputTokens);
++    let deadline = Math.min(policy.validUntil, Date.parse(job.leaseUntil), general ? expiresAt : Infinity);
++    const body = serialize(config.outputTokens);
+     if (Buffer.byteLength(body) > 65536) return result('AI_REQUEST_BYTES_EXCEEDED');
+@@ -134,3 +171,3 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+     }
+-    const requestFingerprint = briefDigest({ workspaceId, jobId, shape: OPERATOR_BRIEF_SHAPE, provider: 'openai',
++    const requestFingerprint = briefDigest({ workspaceId, jobId, shape, provider: 'openai',
+       adapterId: OPERATOR_BRIEF_ADAPTER, model: route.model, endpoint: config.endpoint, accountDigest,
+@@ -139,2 +176,4 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+       ...(routing ? { routingFingerprint: routing.bindingFingerprint } : {}) });
++    // SQL's existing single-dispatch key belongs to the job, even if its
++    // request shape changes. Only the fingerprint distinguishes the two bodies.
+     const reservationInput = Object.freeze({ jobId, workerId: job.workerId, jobAttempt: job.attempt,
+@@ -167,2 +206,3 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+       && Number.isSafeInteger(reservation.reservedCostMicros) && reservation.reservedCostMicros >= 0
++      && (!general || reservation.reservedCostMicros === policy.questionCostMicros)
+       && (!routing || reservation.reservedCostMicros === routing.routingDecision.estimatedRequestBudget.costMicros)
+@@ -179,3 +219,5 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+     const liveJob = context?.job;
+-    if (!briefExecutionAllowed(context?.executionPolicy)) return result('AI_WORKER_POLICY_BLOCKED');
++    if (!briefExecutionAllowed(context?.executionPolicy) || (general && context.executionPolicy.commanderEnabled !== true)) {
++      return result('AI_WORKER_POLICY_BLOCKED');
++    }
+     if (context?.workspaceId !== workspaceId || !validBriefJob(liveJob, workspaceId, jobId, now())
+@@ -184,4 +226,9 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+       || liveJob.provider !== 'openai' || liveJob.model !== route.model) return result('AI_JOB_LEASE_INVALID');
++    if (general) {
++      try {
++        if ((await verifyOwner()) !== true) return result('AI_QUESTION_OWNER_UNVERIFIED');
++      } catch { return result('AI_QUESTION_OWNER_UNVERIFIED'); }
++    }
+     const current = configuration();
+-    const livePolicy = operatorBriefPolicy({ state: { workspace: { id: context.workspaceId }, aiEconomics: context.aiEconomics },
++    const livePolicy = readPolicy({ state: { workspace: { id: context.workspaceId }, aiEconomics: context.aiEconomics },
+       workspaceId, model: route.model, outputTokens: current.outputTokens, endpoint: current.endpoint, now: now() });
+@@ -189,3 +236,4 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+       || current.endpoint !== config.endpoint || briefDigest(current.apiKey) !== accountDigest
+-      || requestBody(workspaceId, route, command, run, current.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
++      || (general && (!current.questionsEnabled || !allowedGeneralQuestion(question)))
++      || serialize(current.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
+     if (routing) {
+@@ -198,3 +246,3 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+       if (!final.enabled || (policy.futureAllowance && !final.futureAllowanceEnabled) || final.endpoint !== config.endpoint || briefDigest(final.apiKey) !== accountDigest
+-        || requestBody(workspaceId, route, command, run, final.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
++        || serialize(final.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
+     }
+@@ -237,3 +285,3 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
+   }
+-  return { get enabled() { return configuration().enabled; }, enhanceCommander, monthlyUsage };
++  return { get enabled() { return configuration().enabled; }, enhanceCommander, generalQuestionAvailable, answerGeneralQuestion, monthlyUsage };
+ }
+diff --git a/saas/server/lib/commander-calculator.mjs b/saas/server/lib/commander-calculator.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b4d5d9b66e882e810152b7c9ca979812e266834
+--- /dev/null
++++ b/saas/server/lib/commander-calculator.mjs
+@@ -0,0 +1,78 @@
++// The shared calculator accepts a complete expression only. No evaluation of
++// executable input, workspace access, history, or conversion of missing data.
++const number = String.raw`(\d{1,12}(?:\.\d{1,6})?)`;
++const math = new RegExp('^' + number + '\\s*([+*/×÷−-]|x|plus|minus|times|divided by)\\s*' + number + '$');
++const percentage = new RegExp('^' + number + '\\s*(?:%|per ?cent)\\s+of\\s+(£?)' + number + '$');
++const trading = new RegExp('^(?:(?:gross )?margin(?: and markup)?|markup)[,:]? cost £' + number + ',? (?:sell |price |sell for )£' + number + '$');
++const units = new RegExp('^(?:convert )?' + number + '\\s*(mg|g|kg|mm|cm|m|km)\\s+(?:in|to)\\s+(mg|g|kg|mm|cm|m|km)$');
++const scales = { mg: 1n, g: 1000n, kg: 1000000n, mm: 1n, cm: 10n, m: 1000n, km: 1000000n };
++const fixed = value => {
++  const [whole, part = ''] = value.split('.');
++  return BigInt(whole + part.padEnd(6, '0'));
++};
++function display(n, d, prefix = '', unit = '') {
++  if (!d) return 'Division by zero is undefined.';
++  const sign = n < 0n ? '−' : '';
++  const value = (n < 0n ? -n : n) * 1000000n;
++  const rounded = (value + d / 2n) / d;
++  const fraction = String(rounded % 1000000n).padStart(6, '0').replace(/0+$/, '');
++  if (n && !rounded) return sign + prefix + String(n < 0n ? -n : n) + '/' + d + unit;
++  return (value % d ? '≈ ' : '') + sign + prefix + (rounded / 1000000n) +
++    (fraction ? '.' + fraction : '') + unit;
++}
++
++export function localAnswer(input) {
++  if (typeof input !== 'string' || input.length > 1000) return null;
++  const q = input.trim().toLowerCase().replace(/\s+/g, ' ')
++    .replace(/^(?:what is|what['’]s|calculate|how much is) /, '').replace(/\s*[?=]$/, '');
++  const pct = percentage.exec(q);
++  if (pct) return display(fixed(pct[1]) * fixed(pct[3]), 100000000000000n, pct[2]);
++  const trade = trading.exec(q);
++  if (trade) {
++    const cost = fixed(trade[1]), price = fixed(trade[2]);
++    const difference = price - cost;
++    const percent = base => base ? display(difference * 100n, base, '', '%') : 'undefined (zero base)';
++    return 'Gross margin ' + percent(price) + ' · Markup ' + percent(cost) +
++      ' · Difference ' + display(difference, 1000000n, '£') + '. Uses only the figures supplied on the same VAT basis.';
++  }
++  const conversion = units.exec(q);
++  if (conversion) {
++    const [, amount, from, to] = conversion;
++    if (from.endsWith('g') !== to.endsWith('g')) return 'Mass and length measure different things. Choose two units of the same kind.';
++    return display(fixed(amount) * scales[from], 1000000n * scales[to], '', ' ' + to);
++  }
++  const calc = math.exec(q);
++  if (!calc) return null;
++  const a = fixed(calc[1]), b = fixed(calc[3]);
++  switch (calc[2]) {
++    case '+': case 'plus': return display(a + b, 1000000n);
++    case '-': case '−': case 'minus': return display(a - b, 1000000n);
++    case '/': case '÷': case 'divided by': return display(a, b);
++    default: return display(a * b, 1000000000000n);
++  }
++}
++
++if (typeof window !== 'undefined') window.RunvaraCalculate = localAnswer;
++
++// A conservative screen shared by the device and the server. It cannot prove
++// that arbitrary free text is anonymous. Only the owner can submit reviewed text.
++const privateTerms = /\b(?:packsmart|runvara|my|our|ours|we|workspace|tenant|customers?|contacts?|addresses?|postcodes?|emails?|phone|mobile|orders?|invoices?|tracking|shipments?|suppliers?|accounts?|passwords?|passcodes?|secrets?|tokens?|credentials?|bearer|iban|sort code|api[ _-]?key|access[ _-]?key|private[ _-]?key|session[ _-]?id|card number|bank details|refunds?|approvals?|payroll|inventory|stock|revenue|profit|sales|margins?|spend|payments?)\b/i;
++const externalOrCurrent = /\b(?:today|tonight|tomorrow|yesterday|now|this (?:week|month|year)|current(?:ly)?|latest|live|news|weather|exchange rates?|who (?:is|won) (?:the )?(?:president|prime minister)|medical|medication|medicine|symptoms?|diagnos\w*|dosage|dose|legal|lawyer|solicitor|tax|invest\w*|financial|insurance|pension|emergency|safety|security|password|approve|authori[sz]e|buy|pay|send|publish|deploy|delete|cancel|submit|execute|change|update|transfer|book|schedule|run|upload|post|place|call)\b/i;
++const identifiers = /[@#<>{}=_\\/:]|\b(?:sk-|pk-|ghp-|www\.|[a-z0-9-]+\.(?:com|uk|org|net|io)\b|[a-z]{1,2}\d[a-z0-9]?\s*\d[a-z]{2}\b)|(?:\d[ .()+-]*){6,}|[a-z0-9-]{28,}|\b\d{1,5}\s+(?:\w+\s+){1,3}(?:street|road|lane|drive|avenue|close|way|st|rd)\b/i;
++// Obvious private identifiers must also stay out of paid business briefs.
++// Keep the deterministic business review available even when this check fires.
++const privateIdentifiers = /\b(?:api[ _-]?key|(?:access|refresh|auth|session)[ _-]?token|client[ _-]?secret|password|bearer\s+\S+|sk-[a-z0-9_-]{10,}|(?:customer|invoice|tracking|shipment|account|order|booking)\s*(?:(?:id|no\.?|number|ref(?:erence)?)\s*)?[:#=-]?\s*(?=[a-z0-9-]*\d)[a-z0-9-]{3,}|[a-z]{2}\d{9}gb)\b|@\S+|#\d{3,}|(?:\d[ \-().]*){10,}|https?:\/\/\S+[?#]\S+/i;
++export function containsPrivateDetails(input) {
++  if (typeof input !== 'string') return false;
++  const plain = input.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ');
++  return privateIdentifiers.test(plain);
++}
++export function allowedGeneralQuestion(question) {
++  if (typeof question !== 'string' || !question.trim() || question.length > 1000 ||
++      question !== question.trim() || /[\p{C}\p{Zl}\p{Zp}]/u.test(question)) return false;
++  const normalized = question.normalize('NFKC').replace(/\s+/g, ' ');
++  return normalized.length <= 1000 && localAnswer(normalized) === null &&
++    /^(?:who|what|when|where|why|how|which|is|are|can|could|would|do|does|did|explain|describe|define|compare|give|tell|summari[sz]e|write|translate|suggest|list|outline)\b/i.test(normalized) &&
++    !containsPrivateDetails(normalized) && !privateTerms.test(normalized) && !externalOrCurrent.test(normalized) && !identifiers.test(normalized);
++}
++if (typeof window !== 'undefined') window.RunvaraAllowQuestion = allowedGeneralQuestion;
+diff --git a/saas/server/lib/commander-routing.mjs b/saas/server/lib/commander-routing.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7165ae92dec34e3db7bae1b982bfec2d3a40582b
+--- /dev/null
++++ b/saas/server/lib/commander-routing.mjs
+@@ -0,0 +1,79 @@
++import { localAnswer } from './commander-calculator.mjs';
++
++// Never accept an apparently complete calculation by truncating a second clause.
++export function checkCommandLength(command) {
++  const trimmed = String(command ?? '').trim();
++  if (trimmed.length > 1000) throw Object.assign(new Error('Enter a command of up to 1,000 characters.'), { status: 400, code: 'COMMAND_TOO_LONG' });
++  return trimmed;
++}
++
++// Match the entire request. A second clause must still reach normal review.
++function quickLookup(input) {
++  const q = input.replace(/\s+/g, ' ').replace(/^please /, '').replace(/[?.!]$/, '').trim();
++  if (/^(?:how many (?:pending )?approvals (?:are pending|are there|do (?:we|i) have)|(?:count|show|how many) pending approvals|pending approval count)$/.test(q)) return 'compliance';
++  if (/^(?:(?:how many|count|show) open orders(?: (?:are there|do (?:we|i) have))?|how many orders are open|open order count)$/.test(q)) return 'operations';
++  if (/^(?:stock status|low stock count|how many (?:items|variants|products) are (?:low on|out of) stock)$/.test(q)) return 'stock';
++  return null;
++}
++
++// The job planner and deterministic brief must interpret the same bounded command.
++// This selects analysis only. Provider admission and approval decisions are separate.
++export function planCommanderCommand(command) {
++  const input = checkCommandLength(command).toLowerCase();
++  const answer = localAnswer(input);
++  const lookup = quickLookup(input);
++  if (answer !== null || lookup) {
++    return { agentIds: lookup ? [lookup] : [], requestedTier: 'deterministic', answer,
++      spending: false, approvals: lookup === 'compliance', customerData: false };
++  }
++  const spending = /\b(?:spend(?:ing|s)?|spent|overspend(?:ing)?|expenditure|budgets?|payments?|pay|buy|purchas(?:e|es|ing))\b/.test(input);
++  const approvals = /\b(?:approv(?:al[s]?|e[ds]?|ing)|sign[- ]?offs?|sign off|authori[sz]ation[s]?)\b/.test(input);
++  // A customer-data review should not implicitly open the customer-service queue.
++  // Keep the rest of the command so explicitly combined topics still contribute.
++  const subjects = input.replace(/\b(?:(?:customers?|shoppers?|buyers?)(?:['’]s?)?[- ]+(?:personal[- ]+|contact[- ]+)?(?:data|records?|details|information|emails?|addresses)|(?:data|information|records?|details) (?:about|on|for) (?:our |the )?customers?|personal[- ]+(?:data|information|details)|data protection|privacy|consent|pii)\b/g, ' ');
++  const customerData = subjects !== input;
++  const selected = new Set();
++  const matches = (pattern, agents) => { if (pattern.test(subjects)) agents.forEach(id => selected.add(id)); };
++  matches(/broken|health|failed|failure|error|warning|credential|login|system|integration|what.?s wrong/, ['health_watch']);
++  matches(/stock|inventory|reorder|need next week|running out/, ['stock']);
++  matches(/price|pricing|margin|underpriced|overpriced|competitor/, ['pricing']);
++  const decisionReview = spending || approvals || customerData;
++  if (decisionReview) {
++    matches(/\b(?:profit\w*|revenues?|vat|fees?|cash|cost\w*)\b/, ['finance']);
++  } else {
++    matches(/\b(?:profit\w*|money|revenues?|vat|fees?|cash|cost\w*|wasted)\b/, ['finance', 'pricing', 'sales']);
++  }
++  matches(/ebay|listing|promoted/, ['ebay']);
++  matches(/shopify|checkout/, ['shopify']);
++  if (!customerData) matches(/store|collection/, ['shopify']);
++  matches(/seo|google|ranking|keyword|index|backlink/, ['seo']);
++  matches(/market|campaign|social|advert|promotion/, ['marketing']);
++  matches(/customer service|message|complaint|refund|delivery|damaged/, ['customer_service']);
++  if (!customerData) matches(/customer/, ['customer_service']);
++  matches(/sales|conversion|upsell|bundle|b2b|channel/, ['sales']);
++  matches(/supplier|purchase|order stock|lead time|moq/, ['supplier']);
++  matches(/operation|shipping|fulfil|fulfill|dispatch|automation|autopilot/, ['operations']);
++  matches(/risk|compliance|security|refund|publish|delete/, ['compliance']);
++  if (decisionReview) selected.add('compliance');
++  matches(/new product|product scout|worth selling|product gate/, ['product_scout', 'supplier', 'pricing', 'seo', 'ebay', 'finance']);
++
++  const businessHealth = /\bbusiness health\b/.test(input) && selected.size === 1 && selected.has('health_watch');
++  const broadRequest = /\b(?:sort packsmart|today.?s priorit\w*|daily brief|(?:whole|entire) (?:business|company)|(?:business|company)[- ]wide)\b/.test(input)
++    || /\bcheck everything(?:\s+(?:please|now|today))?[?.!]*$/.test(input);
++  const wholeAudit = /^(?:(?:please|can|could|you|do|run|perform|give|me|a|the)\s+)*full audit(?: of (?:our |the |my )?(?:business|company|packsmart))?(?:\s+(?:please|now|today))?[?.!]*$/.test(input);
++  const generalReview = businessHealth || (!selected.size && (broadRequest || wholeAudit));
++  if (generalReview) {
++    ['health_watch', 'finance', 'stock', 'pricing', 'shopify', 'ebay', 'sales'].forEach(id => selected.add(id));
++  }
++  // For an explicitly scoped review with no recognised subject, ask for the
++  // subject locally instead of filling a provider brief with default findings.
++  if (!selected.size && (/\b(?:review|audit|inspect|check)\s+\S/.test(input) ||
++    /^(?:who|why|when|how|which|what|where|explain|define|tell me about)\b|\?$/.test(input))) {
++    return { agentIds: [], requestedTier: 'deterministic', spending, approvals, customerData };
++  }
++  if (!selected.size) ['health_watch', 'finance', 'stock', 'sales'].forEach(id => selected.add(id));
++
++  const quality = decisionReview || /\b(?:strategy|strategic|forecasts?|forecasting)\b/.test(input)
++    || (generalReview && /full audit|everything|business health|whole business|entire business|business[- ]wide/.test(input));
++  return { agentIds: [...selected], requestedTier: quality ? 'quality' : 'balanced', spending, approvals, customerData };
++}
+diff --git a/saas/server/lib/general-question.mjs b/saas/server/lib/general-question.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..55e588b06ebf63bf644390c7358073d5df6d5a4e
+--- /dev/null
++++ b/saas/server/lib/general-question.mjs
+@@ -0,0 +1,112 @@
++import crypto from 'node:crypto';
++import { encryptCredentials, decryptCredentials } from './security.mjs';
++import { allowedGeneralQuestion } from './commander-calculator.mjs';
++import { routeAiWork } from './ai-economics.mjs';
++
++export const QUESTION_SCHEMA = 'runvara-general-question/v1';
++const prefix = 'general-question:';
++const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
++const error = (code, status = 409) => Object.assign(new Error('General question unavailable'), { code, status });
++const unavailable = () => error('GENERAL_QUESTION_UNAVAILABLE');
++const missing = () => error('GENERAL_QUESTION_NOT_FOUND', 404);
++export function questionJob(payload, key) {
++  return payload?.schema === QUESTION_SCHEMA || Object.hasOwn(payload ?? {}, 'sealedQuestion') ||
++    (typeof key === 'string' && key.startsWith(prefix));
++}
++function owner(state, workspaceId, auth) {
++  const user = state?.users?.find(row => row.id === auth?.actorId);
++  return state?.workspace?.id === workspaceId && user?.role === 'owner' && user.active === true &&
++    !user.passwordChangeRequired && Number.isSafeInteger(auth.sessionVersion) && auth.sessionVersion > 0 &&
++    user.sessionVersion === auth.sessionVersion;
++}
++function selectedRoute(state) {
++  // Planning reads the workspace tier but must never mutate a bootstrap snapshot.
++  return routeAiWork({ subscription:state.subscription, aiEconomics:state.aiEconomics }, { jobType:'general_question' });
++}
++export function questionReady(state, workspaceId, env, aiProvider) {
++  if (env.RUNVARA_GENERAL_QUESTIONS_ENABLED !== 'true' || typeof env.CREDENTIALS_KEY !== 'string' ||
++      env.CREDENTIALS_KEY.length < 32 || state?.workspace?.id !== workspaceId ||
++      state.agentSettings?.commander?.enabled !== true || state.agentOps?.enabled === false ||
++      state.agentOps?.paused || typeof aiProvider?.answerGeneralQuestion !== 'function') return false;
++  try {
++    return aiProvider.generalQuestionAvailable({state, workspaceId, route:selectedRoute(state)}) === true;
++  } catch { return false; }
++}
++
++// Domain-separated keys bind ciphertext to one job, tenant, owner and login
++// version. A copied queue entry or substituted reply cannot be opened elsewhere.
++function key(env, workspaceId, jobId, auth, purpose) {
++  if (typeof env.CREDENTIALS_KEY !== 'string' || env.CREDENTIALS_KEY.length < 32) throw unavailable();
++  return crypto.createHmac('sha256', env.CREDENTIALS_KEY)
++    .update(JSON.stringify([QUESTION_SCHEMA, workspaceId, jobId, auth.actorId, auth.sessionVersion, auth.login, auth.expiresAt, purpose])).digest('hex');
++}
++function open(env, job, auth, purpose, value) {
++  try { return decryptCredentials(value, key(env, job.workspace_id, job.id, auth, purpose)); }
++  catch { throw missing(); }
++}
++export function makeQuestionJob(state, workspaceId, auth, body, env, aiProvider, job) {
++  if (!owner(state, workspaceId, auth)) throw error('OWNER_APPROVAL_REQUIRED', 403);
++  if (!body || Object.keys(body).length !== 2 || typeof body.requestId !== 'string' ||
++      !uuid.test(body.requestId) || !allowedGeneralQuestion(body.question)) throw error('GENERAL_QUESTION_INVALID', 400);
++  if (!Number.isSafeInteger(auth.expiresAt) || auth.expiresAt <= Date.now() || !/^[0-9a-f]{64}$/.test(auth.login) ||
++      !questionReady(state, workspaceId, env, aiProvider)) throw unavailable();
++  const route = selectedRoute(state);
++  const idempotencyKey = prefix + crypto.createHash('sha256')
++    .update(JSON.stringify([workspaceId, auth.actorId, auth.sessionVersion, body.requestId])).digest('hex');
++  const sealedQuestion = encryptCredentials({question:body.question, idempotencyKey}, key(env, workspaceId, job.id, auth, 'input'));
++  return { ...job, actor:auth.actorId, idempotencyKey, maxAttempts:1, aiProvider:route.provider,
++    aiTier:route.tier, aiModel:route.model, payload:{schema:QUESTION_SCHEMA, sessionVersion:auth.sessionVersion, login:auth.login, expiresAt:auth.expiresAt, sealedQuestion} };
++}
++function readQuestion(env, job, auth) {
++  if (!job || job.type !== 'agent_command' || job.payload?.schema !== QUESTION_SCHEMA ||
++      job.actor !== auth.actorId || job.payload.sessionVersion !== auth.sessionVersion ||
++      job.payload.login !== auth.login || job.payload.expiresAt !== auth.expiresAt ||
++      !job.idempotency_key?.startsWith(prefix) || job.max_attempts !== 1) throw missing();
++  const saved = open(env, job, auth, 'input', job.payload.sealedQuestion);
++  if (saved.idempotencyKey !== job.idempotency_key || !allowedGeneralQuestion(saved.question)) throw missing();
++  return saved.question;
++}
++export function verifyEnqueue(env, queued, submitted, auth, body) {
++  if (queued?.workspace_id !== submitted.workspaceId || queued.idempotency_key !== submitted.idempotencyKey ||
++      readQuestion(env, queued, auth) !== body.question) throw error('GENERAL_QUESTION_CONFLICT');
++  const status = ['queued','running'].includes(queued.status) ? queued.status :
++    queued.status === 'succeeded' && queued.result?.ai?.used === true ? 'answered' : 'unavailable';
++  return {jobId:queued.id, status};
++}
++export async function runQuestion({state, job, jobContext, env, aiProvider, now, aiEffects, store}) {
++  const workspaceId = job.workspace_id;
++  const auth = {actorId:job.actor, sessionVersion:job.payload?.sessionVersion, login:job.payload?.login, expiresAt:job.payload?.expiresAt};
++  const age = now() - Date.parse(job.created_at);
++  if (job.attempts !== 1 || !Number.isSafeInteger(auth.expiresAt) || now() >= auth.expiresAt || !Number.isFinite(age) || age < 0 || age > 120000 ||
++      !owner(state, workspaceId, auth) || !questionReady(state, workspaceId, env, aiProvider)) throw unavailable();
++  const question = readQuestion(env, job, auth);
++  const route = selectedRoute(state);
++  if (job.ai_provider !== route.provider || job.ai_model !== route.model || job.ai_tier !== route.tier) throw unavailable();
++  // No runCommander, business findings, history, or action handlers. Only the
++  // settings needed for the trusted provider's admission checks cross here.
++  const policy = {workspace:{id:workspaceId}, aiEconomics:state.aiEconomics,
++    agentOps:{enabled:state.agentOps.enabled, paused:state.agentOps.paused},
++    agentSettings:{commander:{enabled:state.agentSettings.commander.enabled}}};
++  let reply;
++  const verifyOwner = async () => owner(await store.getIdentity(workspaceId), workspaceId, auth);
++  try {
++    reply = await aiProvider.answerGeneralQuestion({workspaceId, jobId:job.id, jobContext, question, route, state:policy,
++      verifyOwner, expiresAt:auth.expiresAt});
++  }
++  catch { reply = null; } // Never resubmit an uncertain request.
++  const effects = aiEffects(reply?.effects);
++  const used = reply?.used === true && effects.usageStatus === 'settled' && effects.costStatus === 'accounted' &&
++    effects.confirmedSubmissions === 1 && typeof reply.summary === 'string' && !!reply.summary.trim() && reply.summary.length <= 2500;
++  return {schema:QUESTION_SCHEMA, externalWrites:false, ai:{used, effects},
++    ...(used ? {sealedAnswer:encryptCredentials({answer:reply.summary}, key(env, workspaceId, job.id, auth, 'output'))} : {})};
++}
++export function readQuestionResult(env, workspaceId, jobId, job, auth) {
++  if (!job || job.id !== jobId || job.workspace_id !== workspaceId) throw missing();
++  readQuestion(env, job, auth);
++  if (['queued','running'].includes(job.status)) return {jobId, status:job.status};
++  if (job.status !== 'succeeded' || job.result?.schema !== QUESTION_SCHEMA ||
++      job.result.ai?.used !== true) return {jobId, status:'unavailable'};
++  const {answer} = open(env, job, auth, 'output', job.result.sealedAnswer);
++  if (typeof answer !== 'string' || !answer.trim() || answer.length > 2500) throw missing();
++  return {jobId, status:'answered', answer};
++}
+diff --git a/saas/server/lib/operator-brief-policy.mjs b/saas/server/lib/operator-brief-policy.mjs
+index 89ec01555cd6290b2bb703b802f814b67238ed98..c299ec15e8b7fb301f4bd25f298778043399c284 100644
+--- a/saas/server/lib/operator-brief-policy.mjs
++++ b/saas/server/lib/operator-brief-policy.mjs
+@@ -6,2 +6,3 @@ export const OPERATOR_BRIEF_ADAPTER = 'openai-responses';
+ export const OPERATOR_BRIEF_SHAPE = 'operator-brief:v1';
++export const GENERAL_QUESTION_SHAPE = 'general-question:v1';
+ export const OPERATOR_BRIEF_ENDPOINT = 'https://api.openai.com/v1/responses';
+@@ -33,3 +34,6 @@ export function validBriefJob(job, workspaceId, jobId, now) {
+ // entire verified ceiling is reserved even when a particular prompt is shorter.
+-export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, endpoint, now }) {
++export const operatorBriefPolicy = input => responsesPolicy(input, OPERATOR_BRIEF_SHAPE);
++export const generalQuestionPolicy = input => responsesPolicy(input, GENERAL_QUESTION_SHAPE);
++
++function responsesPolicy({ state, workspaceId, model, outputTokens, endpoint, now }, shape) {
+   if (state?.workspace?.id !== workspaceId || typeof workspaceId !== 'string' || !ID.test(workspaceId)) return fail('AI_WORKSPACE_CONTEXT_INVALID');
+@@ -38,2 +42,4 @@ export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, e
+   if (!plain(governance) || governance.version !== 1 || governance.enabled !== true || governance.currency !== 'USD') return fail('AI_GOVERNANCE_NOT_CONFIGURED');
++  const question = shape === GENERAL_QUESTION_SHAPE;
++  if (question && Object.hasOwn(governance, 'futureAllowance')) return fail('AI_QUESTION_ALLOWANCE_UNSUPPORTED');
+   const future = futureAllowancePolicy(governance, now);
+@@ -48,6 +54,6 @@ export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, e
+     || !integer(governance.accountingStartAt) || governance.accountingStartAt > now) return fail('AI_ACCOUNTING_CUTOVER_UNVERIFIED');
+-  const proof = adapter.models?.[model];
++  const proof = (question ? adapter.generalQuestionModels : adapter.models)?.[model];
+   if (!plain(proof) || proof.verified !== true || proof.allBillableInputTokensCovered !== true
+     || proof.outputLimitCoversAllBillableOutput !== true
+-    || proof.requestShape !== OPERATOR_BRIEF_SHAPE || proof.endpoint !== endpoint
++    || proof.requestShape !== shape || proof.endpoint !== endpoint
+     || !integer(proof.maxBillableInputTokens, PROVIDER_ROUTING_LIMITS.inputTokensPerRequest, 1)
+@@ -76,3 +82,24 @@ export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, e
+   const limits = value => Object.fromEntries(limitKeys.map(key => [key, value?.[key] ?? null]));
++  let questionCostMicros;
++  if (question) {
++    // Require explicit caps for this pilot. Check a single worst-case request
++    // against both scopes. Only the atomic RPC can admit it against actual use.
++    const monthly = state.aiEconomics.monthlyCostLimitUsd;
++    const scopes = [governance.tenantLimits, provider.limits];
++    if (!Number.isFinite(monthly) || monthly <= 0 || monthly > 1000000
++      || scopes.some(scope => !plain(scope) || !limitKeys.every(key => integer(scope[key], Number.MAX_SAFE_INTEGER, 1)))) {
++      return fail('AI_POLICY_LIMIT_INVALID');
++    }
++    const charge = (count, rate) => (BigInt(count) * BigInt(rate) + 999999n) / 1000000n;
++    const input = proof.maxBillableInputTokens;
++    const cost = charge(input, Math.max(price.inputMicrosPerMillionTokens, price.cachedInputMicrosPerMillionTokens,
++      price.cacheWriteMicrosPerMillionTokens)) + charge(outputTokens, price.outputMicrosPerMillionTokens) + BigInt(price.requestMicros);
++    if (cost > Math.floor(monthly * 1000000) || scopes.some(scope => scope.maxInputTokens < input
++      || scope.maxOutputTokens < outputTokens || scope.maxTotalTokens < input + outputTokens || scope.maxCostMicros < cost)) {
++      return fail('AI_BUDGET_EXCEEDED');
++    }
++    questionCostMicros = Number(cost);
++  }
+   return Object.freeze({ allowed: true, inputTokenBound: proof.maxBillableInputTokens, outputTokenBound: outputTokens,
++    ...(question ? { questionCostMicros } : {}),
+     ...(future.policy ? { futureAllowance: future.policy } : {}),
+diff --git a/saas/server/lib/store.mjs b/saas/server/lib/store.mjs
+index 175d564349fb0594d609d4e8154229edaea61eb3..a22e7722c934482086779b0910efced5352eaeef 100644
+--- a/saas/server/lib/store.mjs
++++ b/saas/server/lib/store.mjs
+@@ -2086,2 +2086,5 @@ class SupabaseStore {
+       result.result = row.result;
++    } else if (includeReport && row.type === 'agent_command' && row.status === 'succeeded' &&
++        row.payload?.schema === 'runvara-general-question/v1') {
++      result.result = { schema:row.result?.schema, ai:{used:row.result?.ai?.used}, sealedAnswer:row.result?.sealedAnswer };
+     }
+diff --git a/saas/server/server.mjs b/saas/server/server.mjs
+index 20b8c5a56194eab125b666bbed744852911ab46f..b734485691a4a0cbab21b9efe959a1d0596af5aa 100644
+--- a/saas/server/server.mjs
++++ b/saas/server/server.mjs
+@@ -51,2 +51,4 @@ import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs
+ import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
++import { questionReady } from './lib/general-question.mjs';
++import { checkCommandLength } from './lib/commander-routing.mjs';
+ import { configureAutopilot, controlSnapshot, detectExceptions, detectOpportunities, ensureControl, governedApproval, modifyApproval, putDecision, requestOpportunityApproval, setExceptionStatus } from './lib/control.mjs';
+@@ -130,2 +132,4 @@ const STATIC_FILES = new Map([
+   ['/app.js', ['saas/app.js', 'text/javascript; charset=utf-8']],
++  ['/commander-questions.js', ['saas/commander-questions.js', 'text/javascript; charset=utf-8']],
++  ['/commander-calculator.mjs', ['saas/server/lib/commander-calculator.mjs', 'text/javascript; charset=utf-8']],
+   ['/shopify-runtime-renewal-ui.js', ['saas/shopify-runtime-renewal-ui.js', 'text/javascript; charset=utf-8']],
+@@ -539,3 +543,3 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+       const privateEntryAsset=['/parcel2go-live-setup.html','/parcel2go-live-setup-ui.js','/parcel2go-entry-preflight.html','/parcel2go-entry-preflight-ui.js','/parcel2go-live-entry.html','/parcel2go-live-entry-ui.js'].includes(pathname);
+-      const cacheControl = privateEntryAsset ? 'no-store' : ['/','/index.html','/app.js','/presentation.js','/control-ui.js','/outcomes-ui.js','/activity-ui.js','/brief-history-ui.js','/connections-ui.js'].includes(pathname) ? 'no-cache' : 'public, max-age=300';
++      const cacheControl = privateEntryAsset ? 'no-store' : ['/','/index.html','/app.js','/commander-questions.js','/commander-calculator.mjs','/presentation.js','/control-ui.js','/outcomes-ui.js','/activity-ui.js','/brief-history-ui.js','/connections-ui.js'].includes(pathname) ? 'no-cache' : 'public, max-age=300';
+       res.writeHead(notModified ? 304 : 200, {
+@@ -680,2 +684,4 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+       user: publicUser(user),
++      ...(!startupPolicy.quiet && user.role === 'owner' && !user.passwordChangeRequired &&
++        questionReady(state, state.workspace.id, env, aiProvider) ? {generalQuestionsEnabled:true} : {}),
+       launchAdmin: state.workspace.id === CUSTOMER_ZERO_WORKSPACE && user.role === 'owner' && normalizeEmail(user.email) === normalizeEmail(env.PACKSMART_ADMIN_EMAIL || 'sales@packsmartsolutions.com'),
+@@ -890,3 +896,3 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+     const session = verifySessionToken(token, env.SESSION_SECRET);
+-    send(res, 201, { workspace: state.workspace, user: publicUser(user), csrf: session.csrf }, {
++    send(res, 201, { workspace: state.workspace, user: publicUser(user), csrf: session.csrf, expiresAt:new Date(session.exp * 1000).toISOString() }, {
+       'Set-Cookie': sessionCookie(token, { secure: secureCookies })
+@@ -1446,3 +1452,3 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+         }
+-        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
++        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/agents/questions') || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
+         if (!auth) return;
+@@ -1801,3 +1807,3 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+           const session = verifySessionToken(token, env.SESSION_SECRET);
+-          send(res, 200, { user: publicUser(result), csrf: session.csrf }, {
++          send(res, 200, { workspace:auth.state.workspace, user: publicUser(result), csrf: session.csrf, expiresAt:new Date(session.exp * 1000).toISOString() }, {
+             'Set-Cookie': sessionCookie(token, { secure: secureCookies })
+@@ -2563,2 +2569,28 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+ 
++        const questionJob = pathname.match(/^\/api\/agents\/questions\/(job_[a-f0-9-]{36})$/);
++        if (pathname === '/api/agents/questions' || questionJob) {
++          requireApprover(auth);
++          if (auth.session.role !== 'owner' || startupPolicy.quiet || draining || env.RUNVARA_GENERAL_QUESTIONS_ENABLED !== 'true')
++            throw Object.assign(new Error('General questions unavailable'), {status:409,code:'GENERAL_QUESTION_UNAVAILABLE'});
++          if (url.search || req.method !== (questionJob ? 'GET' : 'POST'))
++            throw Object.assign(new Error('Invalid question request'), {status:400,code:'GENERAL_QUESTION_INVALID'});
++          const identity = {actorId:auth.user.id, sessionVersion:auth.session.sessionVersion,
++            expiresAt:auth.session.exp * 1000, login:crypto.createHash('sha256').update(auth.session.jti).digest('hex')};
++          if (questionJob) {
++            const reply = await agentOps.questionStatus(auth.session.workspaceId, questionJob[1], identity);
++            const current = await authenticate(req, res, {identityOnly:true});
++            if (!current) return;
++            requireApprover(current);
++            send(res, 200, reply, {'Cache-Control':'no-store'});
++          } else {
++            const rate = commandLimiter.check(rateKey);
++            if (!rate.allowed) throw Object.assign(new Error('Command limit reached'), {status:429,code:'COMMAND_RATE_LIMITED'});
++            commandLimiter.fail(rateKey);
++            const body = await jsonBody(req, 8192);
++            const receipt = await agentOps.enqueueQuestion(auth.session.workspaceId, body, identity);
++            send(res, 202, receipt, {'Cache-Control':'no-store'});
++          }
++          return;
++        }
++
+         if (req.method === 'POST' && pathname === '/api/agents/command') {
+@@ -2568,3 +2600,3 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
+           const body = await jsonBody(req, 32768);
+-          const command = text(body.command, 1000);
++          const command = text(checkCommandLength(body.command), 1000);
+           if (!command) throw Object.assign(new Error('Command required'), { status: 400, code: 'COMMAND_REQUIRED' });
+diff --git a/saas/server/tests/agent-ops.test.mjs b/saas/server/tests/agent-ops.test.mjs
+index 3381fe1b06d81bdf3a6c88171a94aba09d80feda..bb8a451ac0768c1e19aaa50cc757c09b21c70d2a 100644
+--- a/saas/server/tests/agent-ops.test.mjs
++++ b/saas/server/tests/agent-ops.test.mjs
+@@ -32,2 +32,26 @@ async function fixture(t, options = {}) {
+ 
++test('local Commander jobs bypass the provider even when an older queue entry retains a paid route', async t => {
++  let calls = 0;
++  const {store,ops} = await fixture(t, { aiProvider: { enhanceCommander() { calls++; throw new Error('unexpected'); } } });
++  await ops.configureWorkspace('alpha', { routingMode: 'quality' });
++  await assert.rejects(ops.enqueue('alpha', {type:'agent_command', payload:{command:'2+2'.padEnd(1000) + 'and buy stock'}}), {code:'COMMAND_TOO_LONG'});
++  for (const [command, legacy] of [['Stock status',false], ['What is 30% of £40?',true]]) {
++    const job = await ops.enqueue('alpha', {type:'agent_command',payload:{command}});
++    assert.equal(job.ai_tier, 'deterministic');
++    const original = store.claimAgentJobs.bind(store);
++    if (legacy) store.claimAgentJobs = async (...args) => (await original(...args)).map(row => ({
++      ...row, ai_tier:'quality', ai_provider:'openai', ai_model:'gpt-5.6-sol'
++    }));
++    await ops.tick();
++    const done = await store.getAgentJob('alpha',job.id);
++    assert.equal(done.status, 'succeeded');
++    assert.equal(done.result.ai.used, false);
++    assert.equal(done.result.ai.tier, legacy ? 'quality' : 'deterministic');
++    assert.equal(done.result.ai.effects.submissionAttempts, 0);
++    assert.equal(done.result.ai.reason, 'LOCAL_ANALYSIS');
++    if (legacy) assert.equal((await store.get('alpha')).agentRuns[0].summary, '£12');
++  }
++  assert.equal(calls, 0);
++});
++
+ test('worker identity includes the actual numeric process ID and a distinct UUID', async t => {
+@@ -58,2 +82,44 @@ test('agent operations queue is tenant scoped, idempotent and rejects unsafe job
+ 
++test('equivalent approval questions persist the same Commander model within each workspace plan', async t => {
++  const { store, ops } = await fixture(t);
++  const beta = await store.get('beta');
++  beta.subscription.plan = 'growth';
++  await store.save('beta', beta);
++
++  for (const [workspaceId, model, tier] of [
++    ['alpha', 'gpt-5.6-sol', 'quality'],
++    ['beta', 'gpt-5.6-terra', 'balanced']
++  ]) {
++    for (const command of ['Review pending approvals', 'Do a deep review of pending approvals', 'Full audit of pending approvals']) {
++      const queued = await ops.enqueue(workspaceId, { type: 'agent_command', payload: { command } });
++      const stored = await store.getAgentJob(workspaceId, queued.id);
++      assert.equal(stored.ai_model, model, command);
++      assert.equal(stored.ai_tier, tier, command);
++    }
++  }
++});
++
++test('retry and worker execution retain the queued model after a Commander routing mode change', async t => {
++  const { store, ops } = await fixture(t);
++  const input = { type: 'agent_command', payload: { command: 'Review pending approvals' } };
++  await ops.configureWorkspace('alpha', { routingMode: 'economy' });
++  const queued = await ops.enqueue('alpha', input);
++  assert.equal(queued.ai_tier, 'economy');
++  const [claim] = await store.claimAgentJobs('worker-fixture', 1, 300);
++  assert.equal(claim.id, queued.id);
++  await store.finishAgentJob(claim, { status: 'dead_letter', errorCode: 'TEST_FAILURE', completedAt: new Date().toISOString() });
++
++  await ops.configureWorkspace('alpha', { routingMode: 'balanced' });
++  const retried = await ops.retry('alpha', queued.id, 'alpha-owner');
++  assert.equal(retried.ai_model, 'gpt-5.6-luna');
++  assert.equal(retried.ai_tier, 'economy');
++  await ops.tick();
++  const completed = await store.getAgentJob('alpha', queued.id);
++  assert.equal(completed.status, 'succeeded');
++  assert.equal(completed.result.ai.model, 'gpt-5.6-luna');
++  assert.equal(completed.result.ai.tier, 'economy');
++  const fresh = await ops.enqueue('alpha', input);
++  assert.equal(fresh.ai_tier, 'quality');
++});
++
+ test('agent worker executes safe analysis with no external writes and records bounded usage', async t => {
+diff --git a/saas/server/tests/agents.test.mjs b/saas/server/tests/agents.test.mjs
+index 01d0c77d5c17a6357d212699e6a4c4697eff1239..7c2f73c745d5cfbe174bad3e6b3257e3c7a814f6 100644
+--- a/saas/server/tests/agents.test.mjs
++++ b/saas/server/tests/agents.test.mjs
+@@ -4,2 +4,3 @@ import { agentTeamSnapshot, defaultAgentSettings, recordAgentRun, routeCommand,
+ import { seedWorkspaceState } from '../lib/store.mjs';
++import { routeAiWork } from '../lib/ai-economics.mjs';
+ 
+@@ -20,2 +21,64 @@ test('Commander routes natural Packsmart commands to relevant specialists', () =
+ 
++test('the subject determines routing across review wording and workspace limits', () => {
++  for (const [subject, agents, proTier] of [
++    ['pending approvals', ['compliance'], 'quality'],
++    ['spending limits', ['compliance'], 'quality'],
++    ['customer data', ['compliance'], 'quality'],
++    ['stock', ['stock'], 'balanced'],
++    ['customer complaints', ['customer_service'], 'balanced']
++  ]) {
++    for (const command of [`Review ${subject}`, `Deep review of ${subject}`, `Full audit of ${subject}`]) {
++      assert.deepEqual(routeCommand(command), agents, command);
++      for (const [plan, routingMode, tier] of [
++        ['pro', 'balanced', proTier], ['growth', 'balanced', 'balanced'], ['starter', 'balanced', 'economy'],
++        ['pro', 'economy', 'economy'], ['starter', 'quality', 'economy']
++      ]) {
++        const state = { subscription: { plan }, aiEconomics: { routingMode } };
++        const route = routeAiWork(state, { jobType: 'agent_command', payload: { command } });
++        assert.equal(route.tier, tier, `${command} on ${plan} / ${routingMode}`);
++        assert.equal(route.plannedOnly, true);
++      }
++    }
++  }
++  assert.deepEqual(routeCommand('Which private customer data do we store?'), ['compliance']);
++  assert.deepEqual(routeCommand('Who can see information about our customers?'), ['compliance']);
++  assert.deepEqual(routeCommand('Check customer privacy'), ['compliance']);
++  assert.deepEqual(routeCommand('How much money can we spend?'), ['compliance']);
++  assert.deepEqual(routeCommand('Review customer feedback'), ['customer_service']);
++  assert.deepEqual(routeCommand('Check everything about pending approvals'), ['compliance']);
++  assert.deepEqual(routeCommand('Full audit of stock and pending approvals'), ['stock', 'compliance']);
++  assert.deepEqual(routeCommand('Full audit of customer data and complaints'), ['customer_service', 'compliance']);
++  assert.deepEqual(routeCommand('Please run a full audit'), routeCommand('Sort Packsmart out today'));
++});
++
++test('questions about spending stay informational while action instructions still require approval', async () => {
++  const state = connectedState();
++  const before = state.approvals.length;
++  for (const command of ['Review spend', 'Deep review of spend', 'Full audit of spend', 'What are our spend limits?', 'How much can we spend?', 'How much did we spend last month?']) {
++    const run = await runCommander(state, command);
++    assert.equal(run.approvalId, null, command);
++    assert.equal(run.workStatus, 'COMPLETED', command);
++    assert.equal(state.approvals.length, before);
++  }
++  for (const command of ['Pay £15', 'Can I spend £15?', 'Review spend and spend £15', 'Review spend and pay £15']) {
++    const run = await runCommander(state, command);
++    assert.ok(run.approvalId, command);
++    assert.equal(run.workStatus, 'REQUIRES APPROVAL');
++    assert.equal(run.executedExternally, false);
++    assert.equal(state.approvals[0].status, 'pending');
++  }
++});
++
++test('a named review outside the recognised subjects requests clarification locally', async () => {
++  const state = connectedState();
++  for (const command of ['Review upholstery', 'Deep review of upholstery', 'Full audit of upholstery']) {
++    assert.equal(routeAiWork(state, { jobType: 'agent_command', payload: { command } }).tier, 'deterministic');
++    const run = await runCommander(state, command);
++    assert.deepEqual(run.routedAgents, []);
++    assert.equal(run.workStatus, 'BLOCKED');
++    assert.match(run.summary, /name the subject/i);
++    assert.deepEqual(run.decisionContext, []);
++  }
++});
++
+ test('Commander runs specialists concurrently and returns a structured brief', async () => {
+diff --git a/saas/server/tests/cockpit-dom.test.mjs b/saas/server/tests/cockpit-dom.test.mjs
+index 355a5d21d1a0a0a0d0d1a9e30114076db79bd060..e0a6ec218448def4ce34c50b6478cdd8a4fc0ee4 100644
+--- a/saas/server/tests/cockpit-dom.test.mjs
++++ b/saas/server/tests/cockpit-dom.test.mjs
+@@ -7,2 +7,4 @@ import { once } from 'node:events';
+ import { JSDOM, VirtualConsole } from 'jsdom';
++import { localAnswer, allowedGeneralQuestion } from '../lib/commander-calculator.mjs';
++import { webcrypto } from 'node:crypto';
+ import { createPacksmartServer } from '../server.mjs';
+@@ -42,2 +44,6 @@ test('cockpit renders authenticated controls and submits real persisted workflow
+   const { window } = dom, document = window.document;
++  window.RunvaraCalculate = localAnswer;
++  window.RunvaraAllowQuestion = allowedGeneralQuestion;
++  window.TextEncoder = TextEncoder;
++  Object.defineProperty(window, 'crypto', { value: webcrypto });
+   window.Headers = Headers; window.AbortController = AbortController; window.scrollTo = () => {}; window.HTMLElement.prototype.scrollIntoView = () => {};
+@@ -57,3 +63,3 @@ test('cockpit renders authenticated controls and submits real persisted workflow
+   // Connection Centre display parser, including its unavailable-source guards.
+-  for (const file of ['presentation.js', 'connections-ui.js', 'control-ui.js', 'approval-request-ui.js', 'app.js']) window.eval(await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8'));
++  for (const file of ['presentation.js', 'commander-questions.js', 'connections-ui.js', 'control-ui.js', 'approval-request-ui.js', 'app.js']) window.eval(await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8'));
+   await until(() => !document.querySelector('#app-shell').classList.contains('hidden'));
+@@ -250,2 +256,31 @@ test('cockpit renders authenticated controls and submits real persisted workflow
+     assert.equal(result.querySelector('[onerror]'), null);
++    const panel = document.getElementById('commander-questions');
++    assert.equal(panel.hidden, false);
++    const oldCalls = calls.length;
++    panel.open = true;
++    panel.querySelector('textarea').value = '30% of £40';
++    panel.querySelector('button').click();
++    assert.match(panel.querySelector('output').textContent, /£12/);
++    const handoffs = [];
++    window.isSecureContext = true;
++    window.navigator.share = async data => { handoffs.push({ ...data }); };
++    panel.querySelector('#general-question').value = 'How does a gearbox work?';
++    panel.querySelector('[data-ask]').click();
++    const reviewed = panel.querySelector('#question-copy').value;
++    assert.equal(panel.querySelector('[data-cloud]').hidden, true, 'the usual bootstrap keeps provider questions off');
++    assert.match(reviewed, /gearbox/);
++    assert.doesNotMatch(reviewed, /ui-test|SKU-1|KNOWN-MARGIN|example\.test/);
++    assert.deepEqual(handoffs, []);
++    panel.querySelector('[data-share]').click();
++    await until(() => !panel.querySelector('[data-share]').disabled);
++    assert.deepEqual(handoffs, [{text: reviewed}]);
++    assert.equal(calls.length, oldCalls);
++    assert.equal((await server.packsmart.store.get('ui-test')).agentRuns[0].id, run.id);
++    await submit('950 g in kg');
++    assert.equal(panel.querySelector('textarea').value, '');
++    assert.equal(panel.querySelector('#question-copy').value, '');
++    assert.equal(result.querySelector('.brief-result-summary').textContent, '0.95 kg');
++    const calculation = (await server.packsmart.store.get('ui-test')).agentRuns[0];
++    assert.equal(calculation.evidence[0].type, 'local_calculation');
++    assert.equal(calculation.evidence[0].id, calculation.id);
+     await submit('Change prices for all products');
+@@ -263,2 +298,3 @@ test('cockpit renders authenticated controls and submits real persisted workflow
+     assert.match(document.getElementById('commander-error').textContent, /disabled/i);
++    assert.equal(panel.hidden, true);
+     assert.equal(input.value, 'Check pricing', 'a failed command remains available to retry');
+@@ -268,2 +304,51 @@ test('cockpit renders authenticated controls and submits real persisted workflow
+   const bootstrap = await (await window.fetch('/api/bootstrap')).json();
++  await t.test('owner questions require an explicit bootstrap flag and use the signed-in request helper', async () => {
++    const isolated = new JSDOM(await fs.readFile(new URL('../../index.html', import.meta.url), 'utf8'),
++      { url: 'https://ui.example.test', runScripts: 'outside-only', pretendToBeVisual: true });
++    const w = isolated.window, requests = [];
++    const data = structuredClone(bootstrap);
++    data.generalQuestionsEnabled = true;
++    data.aiTeam.find(row => row.id === 'commander').enabled = true;
++    const session = { user: data.user, workspace: data.workspace, csrf: data.csrf, expiresAt: new Date(Date.now() + 60000).toISOString() };
++    const jobId = 'job_13c05c16-9b51-4d54-8495-60bf574a7fbd';
++    try {
++      w.isSecureContext = true;
++      w.RunvaraCalculate = localAnswer;
++      w.RunvaraAllowQuestion = allowedGeneralQuestion;
++      Object.defineProperty(w, 'crypto', { value: webcrypto });
++      w.TextEncoder = TextEncoder;
++      w.Headers = Headers; w.AbortController = AbortController; w.scrollTo = () => {};
++      w.HTMLElement.prototype.scrollIntoView = () => {};
++      w.RunvaraControl = { init() {}, render() {}, evidence() { return ''; }, history() { return ''; } };
++      w.fetch = async (route, options) => {
++        if (route === '/api/auth/session') return Response.json(session);
++        if (route === '/api/bootstrap') return Response.json(data);
++        requests.push({route, options});
++        if (route === '/api/agents/questions') return Response.json({ jobId, status:'answered' });
++        if (route === '/api/agents/questions/' + jobId) return Response.json({ jobId, status:'answered', answer:'Synthetic answer' });
++        return Response.json({}, {status:404});
++      };
++      for (const file of ['presentation.js','commander-questions.js','connections-ui.js','approval-request-ui.js','app.js']) {
++        w.eval(await fs.readFile(new URL('../../' + file, import.meta.url), 'utf8'));
++      }
++      await until(() => !w.document.querySelector('#app-shell').classList.contains('hidden'));
++      w.document.querySelector('#main-nav [data-view=ai-team]').click();
++      const panel = w.document.querySelector('#commander-questions');
++      panel.open = true;
++      panel.querySelector('#general-question').value = 'How does a gearbox work?';
++      panel.querySelector('[data-ask]').click();
++      assert.equal(panel.querySelector('[data-cloud]').hidden, false);
++      assert.equal(requests.length, 0);
++      panel.querySelector('[data-ask-cloud]').click();
++      await until(() => panel.querySelector('output').textContent.includes('Synthetic answer'));
++      assert.deepEqual(requests.map(r => r.route), ['/api/agents/questions','/api/agents/questions/' + jobId]);
++      assert.ok(session.csrf);
++      assert.equal(requests[0].options.headers.get('X-CSRF-Token'),session.csrf);
++      assert.equal(requests[0].options.credentials,'same-origin');
++      assert.equal(requests[0].options.cache,'no-store');
++      assert.doesNotMatch(requests[0].options.body,/ui-test|SKU-1|KNOWN-MARGIN|example\.test/);
++      w.document.querySelector('#main-nav [data-view=overview]').click();
++      assert.equal(panel.querySelector('output').textContent,'');
++    } finally { isolated.window.close(); }
++  });
+   for (const scenario of [
+diff --git a/saas/server/tests/commander-questions.test.mjs b/saas/server/tests/commander-questions.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..46ba8de28296b7ae8549f857fcc6b55a4ea58ebc
+--- /dev/null
++++ b/saas/server/tests/commander-questions.test.mjs
+@@ -0,0 +1,447 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { webcrypto } from 'node:crypto';
++import { readFile } from 'node:fs/promises';
++import { JSDOM } from 'jsdom';
++import * as questions from '../lib/commander-calculator.mjs';
++import { runCommander } from '../lib/agents.mjs';
++import { routeAiWork } from '../lib/ai-economics.mjs';
++import { seedWorkspaceState } from '../lib/store.mjs';
++
++const script = await readFile(new URL('../../commander-questions.js', import.meta.url), 'utf8');
++const html = await readFile(new URL('../../index.html', import.meta.url), 'utf8');
++const tick = () => new Promise(resolve => setImmediate(resolve));
++function browser(t, model, options) {
++  const dom = new JSDOM(html, { url: 'https://local.test/', runScripts: 'outside-only' });
++  t.after(() => dom.window.close());
++  const { window } = dom;
++  window.isSecureContext = true;
++  window.RunvaraCalculate = questions.localAnswer;
++  window.RunvaraAllowQuestion = questions.allowedGeneralQuestion;
++  window.TextEncoder = TextEncoder;
++  Object.defineProperty(window, 'crypto', { value: webcrypto });
++  window.LanguageModel = model;
++  let calls = 0;
++  window.fetch = () => { calls++; throw new Error('Unexpected network access'); };
++  const panel = window.document.getElementById('commander-questions');
++  const output = panel.querySelector('output'), input = panel.querySelector('textarea');
++  const handoff = panel.querySelector('[data-handoff]');
++  window.eval(script);
++  let enabled = true;
++  const controller = window.RunvaraQuestions.mount(panel, () => enabled, options);
++  panel.hidden = false;
++  panel.open = true;
++  t.after(() => assert.equal(calls, 0));
++  return {
++    window, output, input, handoff, panel, controller, disable: () => { enabled = false; },
++    cloud: panel.querySelector('[data-cloud]'), send: panel.querySelector('[data-ask-cloud]'),
++    preview: handoff.querySelector('#question-copy'), share: handoff.querySelector('[data-share]'),
++    copy: handoff.querySelector('[data-copy]'), feedback: handoff.querySelector('[data-feedback]'),
++    async ask(text) {
++      input.value = text;
++      input.dispatchEvent(new window.Event('input'));
++      panel.querySelector('[data-ask]').click();
++      await tick();
++      return output.textContent;
++    }
++  };
++}
++
++test('whole-expression arithmetic and units use local fixed-point calculations', () => {
++  for (const [q, expected] of [
++    ['30% of £40', '£12'], ['How much is 17.5 percent of £2.50?', '£0.4375'],
++    ['convert 950 g to kg', '0.95 kg'], ['2.5 km in m', '2500 m'], ['2 + 2', '4'],
++    ['What’s 0.1 plus 0.2?', '0.3'], ['10 divided by 3', '≈ 3.333333'], ['12 × 0.5', '6'],
++    ['10 - 15', '−5'], ['1 ÷ 0', 'Division by zero is undefined.']
++  ]) assert.equal(questions.localAnswer(q), expected, q);
++  assert.match(questions.localAnswer('20 kg to cm'), /different/);
++  assert.match(questions.localAnswer('Margin: cost £8, sell £10'), /margin 20% · Markup 25% · Difference £2/);
++  assert.match(questions.localAnswer('Markup cost £10 sell £8'), /margin −25% · Markup −20%/);
++  assert.match(questions.localAnswer('Margin cost £0 sell £5'), /Markup undefined/);
++  assert.equal(questions.localAnswer('Margin cost £8 sell £10 and change prices'), null);
++  for (const q of ['2 + 2 and buy stock', '4*5; delete data', '1/0 or 1', '5e5 + 1', '1'.repeat(1001), '1 + 1 + 1']) {
++    assert.equal(questions.localAnswer(q), null);
++  }
++});
++
++test('a local calculation reaches neither specialists nor decisions and obeys Commander policy', async () => {
++  const state = seedWorkspaceState({});
++  state.decisions = [{status:'active',content:'private'}];
++  const run = await runCommander(state, '30% of £40', { specialist: () => assert.fail() });
++  assert.equal(run.summary, '£12');
++  assert.equal(run.workStatus, 'COMPLETED');
++  assert.equal(run.modelCalls, 0);
++  assert.deepEqual(run.routedAgents, []);
++  assert.deepEqual(run.decisionContext, []);
++  assert.equal(run.approvalId, null);
++  state.agentSettings.commander = { enabled: false };
++  await assert.rejects(runCommander(state, '30% of £40'), { code: 'COMMANDER_DISABLED' });
++});
++
++test('quality mode keeps quick facts local and keeps multi-part requests on the approval path', async () => {
++  const state = seedWorkspaceState({});
++  state.aiEconomics = { routingMode: 'quality' };
++  state.subscription.plan = 'pro';
++  const tier = command => routeAiWork(state, {jobType:'agent_command',payload:{command}}).tier;
++  for (const [command, agent] of [
++    ['How many pending approvals?', 'compliance'], ['How many orders are open?', 'operations'],
++    ['Stock status','stock'], ['How many variants are out of stock?', 'stock']
++  ]) {
++    const run = await runCommander(state, command);
++    assert.equal(tier(command), 'deterministic');
++    assert.deepEqual(run.routedAgents, [agent]);
++    assert.equal(run.localOnly, true);
++    assert.deepEqual(run.decisionContext, []);
++  }
++  for (const command of ['2 + 2 and buy stock', 'How many pending approvals? Pay £20', 'Stock status and change prices']) {
++    assert.equal(tier(command), 'quality');
++    const run = await runCommander(state, command);
++    assert.equal(run.workStatus, 'REQUIRES APPROVAL');
++    assert.ok(run.approvalId);
++    assert.equal(run.executedExternally, false);
++  }
++  const other = await runCommander(state, 'How does a gearbox work?');
++  assert.deepEqual(other.routedAgents, []);
++  assert.match(other.summary, /General question/);
++});
++
++test('no workspace or device model for calculations, private or time-sensitive questions', async t => {
++  let probes = 0;
++  const ui = browser(t, { availability() { probes++; }, create() { probes++; } });
++  assert.match(await ui.ask('20% of £200'), /£40/);
++  assert.match(await ui.ask('What was our revenue?'), /business command/);
++  assert.match(await ui.ask('What was our\nrevenue?'), /business command/);
++  assert.match(await ui.ask('2+2 and buy stock'), /No action was taken/);
++  assert.match(await ui.ask('Please send a refund'), /No action was taken/);
++  assert.ok(ui.handoff.hidden);
++  assert.match(await ui.ask('Weather today?'), /reliable source/);
++  assert.match(ui.handoff.querySelector('textarea').value, /current primary sources/);
++  ui.disable();
++  assert.equal(await ui.ask('Explain gravity'), '');
++  assert.equal(probes, 0);
++});
++
++test('unavailable device gives a manual prompt without initiating a download', async t => {
++  let created = 0;
++  const ui = browser(t, { availability: async () => 'downloadable', create() { created++; } });
++  assert.match(await ui.ask('Explain gravity'), /unavailable/);
++  assert.equal(created, 0);
++  assert.match(ui.handoff.querySelector('textarea').value, /Explain gravity/);
++  ui.controller.reset();
++  assert.equal(ui.input.value, '');
++  assert.equal(ui.handoff.querySelector('textarea').value, '');
++});
++
++test('an outdated panel leaves the rest of the app running with handoff unavailable', t => {
++  const ui = browser(t);
++  const previous = ui.panel.cloneNode(true);
++  previous.querySelector('[data-share]').remove();
++  assert.equal(ui.window.RunvaraQuestions.mount(previous, () => true), null);
++});
++
++test('only a deliberate tap shares exactly the reviewed text, never a URL, previous prompt or tenant context', async t => {
++  const ui = browser(t);
++  const shared = [], copied = [];
++  const nav = ui.window.navigator;
++  nav.share = async data => { shared.push({...data}); };
++  nav.canShare = data => !!data.text;
++  nav.clipboard = {writeText: async text => { copied.push(text); }};
++  await ui.ask('Explain gravity');
++  await ui.ask('What is the weather today?');
++  const {value} = ui.preview;
++  assert.match(value, /current primary sources/);
++  assert.doesNotMatch(value, /gravity|https?:|workspace/);
++  assert.equal(ui.share.hidden, false);
++  assert.deepEqual([shared, copied], [[], []]);
++  const link = ui.handoff.querySelector('a');
++  assert.equal(link.href, 'https://chatgpt.com/');
++  assert.equal(link.referrerPolicy || link.getAttribute('referrerpolicy'), 'no-referrer');
++  assert.ok(link.relList.contains('noreferrer') && link.relList.contains('noopener'));
++  ui.share.click();
++  ui.share.click();
++  ui.copy.click();
++  await tick();
++  assert.deepEqual(shared, [{text:value}]);
++  assert.deepEqual(copied, []);
++  assert.match(ui.feedback.textContent, /selected app/);
++  ui.copy.click();
++  await tick();
++  assert.deepEqual(copied, [value]);
++  assert.match(ui.feedback.textContent, /Copied/);
++});
++
++test('cancellation and rejected sharing never trigger a clipboard write or navigation', async t => {
++  const ui = browser(t);
++  let writes = 0;
++  ui.window.navigator.clipboard = {writeText: () => { writes++; }};
++  for (const [name,expected] of [['AbortError', /cancelled/], ['NotAllowedError', /unavailable/]]) {
++    ui.window.navigator.share = async () => { throw new ui.window.DOMException('private error', name); };
++    await ui.ask('Explain gravity');
++    ui.share.click();
++    await tick();
++    assert.match(ui.feedback.textContent, expected);
++    assert.doesNotMatch(ui.feedback.textContent, /private error/);
++    assert.match(ui.preview.value, /gravity/);
++    assert.equal(ui.copy.disabled, false);
++    assert.equal(ui.window.location.href,'https://local.test/');
++  }
++  assert.equal(writes, 0);
++});
++
++test('unsupported share, blocked permissions and offline files keep manual selection usable', async t => {
++  const ui = browser(t), nav = ui.window.navigator;
++  for (const setup of [
++    () => {},
++    () => { nav.share = async () => {}; nav.canShare = () => false; },
++    () => { nav.canShare = () => { throw new Error(); }; nav.clipboard = {writeText: async () => { throw new Error(); }}; },
++    () => { nav.canShare = () => true; ui.window.isSecureContext = false; }
++  ]) {
++    setup();
++    await ui.ask('Explain gears');
++    assert.equal(ui.share.hidden,true);
++    ui.copy.click();
++    await tick();
++    assert.match(ui.feedback.textContent, /selected text/);
++    assert.equal(ui.preview.selectionStart, 0);
++    assert.equal(ui.preview.selectionEnd, ui.preview.value.length);
++    assert.equal(ui.preview.ownerDocument.activeElement,ui.preview);
++  }
++});
++
++test('no handoff for sensitive details, action requests or local calculations', async t => {
++  const ui = browser(t);
++  let transfers = 0;
++  const nav = ui.window.navigator;
++  nav.share = nav.canShare = () => { transfers++; return true; };
++  nav.clipboard = {writeText() { transfers++; }};
++  for (const text of ['20% of £50', 'My orders', 'Send a refund', 'Order #1234', 'Customer ID 1234',
++    'API_KEY=example', 'Bearer example', 'Access\u200b_token=sample', 'What is alice@example.test?',
++    'invoice number 12345', 'Review https://local.test/?code=sample', 'Call 01234 000 000']) {
++    await ui.ask(text);
++    assert.equal(ui.handoff.hidden, true, text);
++    assert.equal(ui.preview.value, '');
++    ui.share.click();
++    ui.copy.click();
++  }
++  assert.equal(transfers, 0);
++});
++
++test('stale, hidden, modified and signed-out prompts cannot be transferred', async t => {
++  const ui = browser(t);
++  let calls = 0;
++  ui.window.navigator.share = async () => { calls++; };
++  ui.window.navigator.clipboard = {writeText: async () => { calls++; }};
++  for (const change of [() => { ui.input.value = 'new'; }, () => { ui.preview.value = 'modified'; },
++    () => { ui.panel.hidden = true; }, () => { ui.handoff.hidden = true; }, ui.disable]) {
++    ui.panel.hidden = false;
++    await ui.ask('Explain gravity');
++    assert.equal(ui.handoff.hidden, false);
++    change();
++    ui.copy.click();
++    ui.share.click();
++    assert.equal(ui.preview.value,'');
++    const click = new ui.window.MouseEvent('click', {bubbles:true,cancelable:true});
++    ui.handoff.querySelector('a').dispatchEvent(click);
++    assert.equal(click.defaultPrevented, true);
++  }
++  assert.equal(calls, 0);
++});
++
++test('a late chooser or clipboard result cannot restore a stale prompt after an edit, logout or expiry', async t => {
++  const ui = browser(t);
++  let finish;
++  const pending = () => new Promise(resolve => { finish = resolve; });
++  ui.window.navigator.share = pending;
++  ui.window.navigator.clipboard = {writeText: pending};
++  await ui.ask('Explain gravity');
++  ui.share.click();
++  await ui.ask('What are magnets?');
++  finish();
++  await tick();
++  assert.equal(ui.feedback.textContent, '');
++  assert.match(ui.preview.value,/magnets/);
++  ui.copy.click();
++  ui.controller.reset();
++  finish();
++  await tick();
++  assert.equal(ui.feedback.textContent, '');
++  assert.equal(ui.preview.value, '');
++  ui.panel.open = true;
++  await ui.ask('Explain daylight');
++  ui.share.click();
++  ui.disable();
++  finish();
++  await tick();
++  assert.equal(ui.handoff.hidden, true);
++  assert.equal(ui.feedback.textContent, '');
++  assert.equal(ui.preview.value, '');
++});
++
++test('device answers are untrusted text with a new session for each question', async t => {
++  const sent = [], setups = [];
++  let destroyed = 0;
++  const ui = browser(t, { availability: async () => 'available', async create(options) {
++    setups.push(options.initialPrompts);
++    return { async prompt(text) { sent.push(text); return '<img src=x onerror=prompt(1)>'; }, destroy() { destroyed++; } };
++  }});
++  for (const q of ['How does a gearbox work?', 'Explain photosynthesis']) {
++    assert.match(await ui.ask(q), /Unverified answer/);
++    assert.equal(ui.output.querySelector('img'), null);
++    assert.ok(ui.handoff.hidden);
++  }
++  assert.deepEqual(sent, ['How does a gearbox work?', 'Explain photosynthesis']);
++  assert.equal(setups.length, 2);
++  assert.ok(setups.every(s => s.length === 1 && s[0].role === 'system' && !s[0].content.includes('gearbox')));
++  assert.equal(destroyed, 2);
++});
++
++test('late model output cannot replace a newer answer or follow a logout', async t => {
++  let complete, signal;
++  const ui = browser(t, { availability: async () => 'available', async create(config) {
++    signal = config.signal;
++    return { prompt: () => new Promise(r => { complete = r; }), destroy() {} };
++  }});
++  await ui.ask('Explain gravity');
++  await ui.ask('2+2');
++  assert.ok(signal.aborted);
++  complete('obsolete');
++  await tick();
++  assert.match(ui.output.textContent, /4$/);
++  await ui.ask('Explain gravity');
++  ui.controller.reset();
++  complete('obsolete');
++  await tick();
++  assert.ok(signal.aborted);
++  assert.equal(ui.output.textContent, '');
++});
++
++const safeQuestion = 'How does a gearbox work?';
++const jobId = 'job_64fb3928-29fd-4ab8-856e-a67359f107ff';
++const queued = { jobId, status: 'queued' };
++const finished = { jobId, status: 'answered', answer: '<img src=x>Gears change speed and torque.' };
++async function until(condition) {
++  for (let i = 0; i < 100; i++) {
++    if (condition()) return;
++    await new Promise(resolve => setTimeout(resolve, 5));
++  }
++  assert.fail('Question panel did not settle.');
++}
++
++test('a cloud answer needs an eligible session, a safe question and a separate owner click', async t => {
++  const calls = [];
++  let scope = null;
++  const ui = browser(t, null, { questionScope: () => scope, request: async (path, config) => {
++    calls.push([path, config]); return config.method === 'POST' ? queued : finished;
++  }});
++  await ui.ask(safeQuestion);
++  assert.equal(ui.cloud.hidden, true);
++  ui.send.click();
++  scope = new Map();
++  for (const text of ['2+2', 'Please send a refund', 'What was our revenue?', 'Order #1234',
++    'What is alice@example.test?', 'What is the weather today?', 'I need legal advice', 'What is my API key?']) {
++    await ui.ask(text);
++    assert.equal(ui.cloud.hidden, true, text);
++    ui.send.click();
++  }
++  await ui.ask(safeQuestion);
++  assert.equal(ui.cloud.hidden, false);
++  assert.match(ui.cloud.textContent, /OpenAI.*API credit/i);
++  assert.equal(calls.length, 0);
++  ui.send.click();
++  ui.send.click();
++  await until(() => !ui.send.disabled);
++  assert.deepEqual(calls.map(([path, config]) => [path, config.method]),
++    [['/api/agents/questions', 'POST'], ['/api/agents/questions/' + jobId, 'GET']]);
++  const body = JSON.parse(calls[0][1].body);
++  assert.deepEqual(Object.keys(body).sort(), ['question', 'requestId']);
++  assert.equal(body.question, safeQuestion);
++  assert.match(body.requestId, /^[0-9a-f-]{36}$/i);
++  assert.equal(calls[1][1].body, undefined);
++  assert.match(ui.output.textContent, /Unverified answer.*\n<img src=x>/);
++  assert.equal(ui.output.querySelector('img'), null);
++  assert.ok(ui.handoff.hidden && ui.cloud.hidden);
++  assert.ok(!JSON.stringify([...scope]).includes('gearbox'));
++});
++
++test('lost acknowledgment and malformed job references cannot resubmit or direct a status request', async t => {
++  for (const outcome of [null, {status: 'queued', jobId: '../other'}]) {
++    const scope = new Map(), calls = [];
++    const ui = browser(t, null, { questionScope: () => scope, request: async path => {
++      calls.push(path);
++      if (!outcome) throw new Error('private diagnostic');
++      return outcome;
++    }});
++    for (let i = 0; i < 2; i++) {
++      await ui.ask(safeQuestion);
++      ui.send.click();
++      await until(() => !ui.send.disabled);
++      assert.match(ui.output.textContent, /unconfirmed/);
++      assert.doesNotMatch(ui.output.textContent, /private diagnostic/);
++      assert.equal(ui.cloud.hidden, true);
++    }
++    assert.deepEqual(calls, ['/api/agents/questions']);
++  }
++});
++
++test('unknown or mismatched answer can only be checked again with the original job ID', async t => {
++  const scope = new Map(), methods = [];
++  const ui = browser(t, null, { questionScope: () => scope, request: async (_, config) => {
++    methods.push(config.method);
++    if (config.method === 'POST') return queued;
++    return methods.length === 2 ? { ...finished, jobId: jobId + '1', answer: 'other answer' } : finished;
++  }});
++  await ui.ask(safeQuestion);
++  ui.send.click();
++  await until(() => !ui.send.disabled);
++  assert.equal(ui.send.textContent, 'Check answer');
++  assert.doesNotMatch(ui.output.textContent, /other answer/);
++  ui.send.click();
++  await until(() => !ui.send.disabled);
++  assert.deepEqual(methods, ['POST', 'GET', 'GET']);
++  assert.match(ui.output.textContent, /Gears/);
++});
++
++test('editing, signing out or switching sessions stops pending cloud results', async t => {
++  for (const mode of ['edit', 'logout', 'switch']) {
++    let finish, signal, scope = new Map();
++    const ui = browser(t, null, { questionScope: () => scope, request: async (_, config) => {
++      if (config.method === 'POST') return queued;
++      signal = config.signal;
++      return new Promise(resolve => { finish = resolve; });
++    }});
++    await ui.ask(safeQuestion);
++    ui.send.click();
++    await until(() => !!finish);
++    if (mode === 'edit') await ui.ask('2+2');
++    else if (mode === 'logout') ui.controller.reset();
++    else scope = new Map();
++    finish(finished);
++    await tick();
++    assert.ok(signal.aborted);
++    assert.doesNotMatch(ui.output.textContent, /Gears/);
++    assert.ok(ui.cloud.hidden);
++    if (mode === 'edit') assert.match(ui.output.textContent, /4$/);
++  }
++});
++
++test('polling stops after twelve reads and only a further click can read again', async t => {
++  let posts = 0, reads = 0;
++  const scope = new Map();
++  const ui = browser(t, null, { questionScope: () => scope, request: async (_, config) => {
++    if (config.method === 'POST') { posts++; return {jobId, status:'unavailable'}; }
++    reads++;
++    return reads < 13 ? { jobId, status:'running' } : finished;
++  }});
++  const delay = ui.window.setTimeout.bind(ui.window);
++  ui.window.setTimeout = (fn, ms) => delay(fn, ms === 2000 ? 0 : ms);
++  await ui.ask(safeQuestion);
++  ui.send.click();
++  await until(() => !ui.send.disabled);
++  assert.equal(reads, 12);
++  assert.equal(ui.send.textContent, 'Check answer');
++  ui.send.click();
++  await until(() => !ui.send.disabled);
++  assert.equal(posts, 1);
++  assert.equal(reads, 13);
++  assert.match(ui.output.textContent, /Gears/);
++});
+diff --git a/saas/server/tests/control-api.test.mjs b/saas/server/tests/control-api.test.mjs
+index b51ff9ab3cd853556c8a08693cc6c2441bfa9792..62b2d575487b00d3a4012efacc57bba55412acb5 100644
+--- a/saas/server/tests/control-api.test.mjs
++++ b/saas/server/tests/control-api.test.mjs
+@@ -58,2 +58,3 @@ test('control endpoints enforce tenant isolation, roles, revision review, CSRF a
+   assert.equal((await request(owner, `/api/approvals/${approval.id}/decision`, 'POST', { decision: 'rejected', revision: 2 })).status, 409);
++  assert.equal((await request(owner, '/api/agents/command', 'POST', { command: '2+2'.padEnd(1000) + 'and buy stock' })).status, 400);
+   assert.equal((await request(owner, '/api/agents/commander/settings', 'PUT', { autonomy: 2, enabled: false })).status, 200);
+diff --git a/saas/server/tests/general-question-api.test.mjs b/saas/server/tests/general-question-api.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8206b4f8bc7fb9fbe1e41d84382fcd40838a972f
+--- /dev/null
++++ b/saas/server/tests/general-question-api.test.mjs
+@@ -0,0 +1,166 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { once } from 'node:events';
++import fs from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import { createPacksmartServer } from '../server.mjs';
++import { seedWorkspaceState } from '../lib/store.mjs';
++import { createSessionToken, verifySessionToken } from '../lib/security.mjs';
++
++const endpoint = '/api/agents/questions';
++const question = 'How does a gearbox work?';
++const answer = 'Synthetic gearbox answer';
++const draft = () => ({ requestId: randomUUID(), question });
++
++async function fixture(t, enabled = true) {
++  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'runvara-questions-'));
++  const secret = randomUUID();
++  const calls = [];
++  const aiProvider = {
++    generalQuestionAvailable: () => true,
++    async answerGeneralQuestion({ question, workspaceId, jobId, jobContext, state }) {
++      calls.push({ question, workspaceId, jobId, worker: jobContext.workerId, fields: Object.keys(state).sort() });
++      return { used: true, summary: answer, effects: { submissionAttempts: 1, confirmedSubmissions: 1,
++        uncertainSubmissions: 0, usageStatus: 'settled', costStatus: 'accounted', currency: 'USD',
++        accountedCostMicros: 42, reservationId: 'reserve_test' } };
++    }
++  };
++  const server = createPacksmartServer({
++    NODE_ENV: 'test', SAAS_STATE_FILE: path.join(directory, 'state.json'), SESSION_SECRET: secret,
++    CREDENTIALS_KEY: randomUUID(), SHOPIFY_PUBLIC_SYNC_ENABLED: 'false',
++    ...(enabled ? { RUNVARA_GENERAL_QUESTIONS_ENABLED: 'true' } : {})
++  }, { aiProvider, schedulerEnabled: false, agentOpsEnabled: false,
++    fetchImpl: async () => assert.fail('Unexpected outbound request') });
++  const { store, agentOps } = server.packsmart;
++  t.after(async () => {
++    await new Promise(resolve => server.close(resolve));
++    await fs.rm(directory, { recursive: true, force: true });
++  });
++  const users = {};
++  for (const workspaceId of ['alpha', 'beta']) {
++    const state = seedWorkspaceState({}, { workspaceId, email: 'owner@' + workspaceId + '.test', passwordHash: 'fixture' });
++    if (workspaceId === 'alpha') {
++      for (const [id, role] of [['admin', 'admin'], ['second', 'owner']]) {
++        state.users.push({ id, email: id + '@alpha.test', role, sessionVersion: 1, active: true, passwordChangeRequired: false });
++      }
++    }
++    await store.save(workspaceId, state);
++    for (const user of state.users) {
++      const token = createSessionToken({ userId: user.id, workspaceId, email: user.email, role: user.role }, secret);
++      users[user === state.users[0] ? workspaceId : user.id] = { token, csrf: verifySessionToken(token, secret).csrf };
++    }
++  }
++  server.listen(0, '127.0.0.1');
++  await once(server, 'listening');
++  const base = 'http://127.0.0.1:' + server.address().port;
++  async function request(who, url, body, csrf = users[who].csrf) {
++    const response = await fetch(base + url, { method: body === undefined ? 'GET' : 'POST',
++      headers: { Cookie: 'packsmart_session=' + users[who].token, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' },
++      body: JSON.stringify(body) });
++    return { status: response.status, body: await response.json(), cache: response.headers.get('cache-control') };
++  }
++  return { calls, request, agentOps, store, aiProvider };
++}
++
++test('one explicit question produces one answer only for the requesting owner, outside business history', async t => {
++  const { request, calls, agentOps, store } = await fixture(t);
++  assert.equal((await request('alpha', '/api/bootstrap')).body.generalQuestionsEnabled, true);
++  assert.notEqual((await request('admin', '/api/bootstrap')).body.generalQuestionsEnabled, true);
++  const input = draft();
++  const submitted = await request('alpha', endpoint, input);
++  assert.equal(submitted.status, 202);
++  const { jobId } = submitted.body;
++  assert.match(jobId, /^job_[0-9a-f-]{36}$/);
++  assert.deepEqual(submitted.body, { jobId, status: 'queued' });
++  const url = endpoint + '/' + jobId;
++  assert.equal((await request('alpha', endpoint, input)).body.jobId, jobId);
++  assert.equal((await request('alpha', endpoint, { ...input, question: 'Why is the sky blue?' })).status, 409);
++  assert.equal((await request('alpha', url)).body.status, 'queued');
++  assert.deepEqual(calls, []);
++  await agentOps.tick();
++  assert.deepEqual((await request('alpha', endpoint, input)).body, { jobId, status: 'answered' });
++  await agentOps.tick();
++  assert.deepEqual(calls, [{ question, workspaceId: 'alpha', jobId, worker: agentOps.workerId,
++    fields: ['agentOps', 'agentSettings', 'aiEconomics', 'workspace'] }]);
++  const result = await request('alpha', url);
++  assert.equal(result.status, 200);
++  assert.equal(result.cache, 'no-store');
++  assert.deepEqual(result.body, { jobId, status: 'answered', answer });
++  assert.equal((await request('beta', url)).status, 404);
++  assert.equal((await request('second', url)).status, 404);
++  assert.equal((await request('admin', url)).status, 403);
++  const state = await store.get('alpha');
++  const jobs = await store.listAgentJobs('alpha');
++  assert.equal(jobs.length, 1);
++  assert.equal(state.agentRuns.length, 0);
++  assert.equal(state.approvals.length, 0);
++  assert.ok(state.audit.some(entry => entry.detail?.jobId === jobId));
++  const snapshot = await request('admin', '/api/agent-ops');
++  assert.equal(snapshot.status, 200);
++  const sharedJob = snapshot.body.jobs.find(job => job.id === jobId);
++  assert.ok(sharedJob);
++  for (const field of ['payload', 'result', 'idempotency_key']) assert.ok(!Object.hasOwn(sharedJob, field));
++  const records = JSON.stringify([state, jobs, snapshot.body]);
++  for (const value of [question, answer]) assert.equal(records.includes(value), false);
++});
++
++test('owner and CSRF checks, input restrictions and the generic queue reject invalid questions before enqueue', async t => {
++  const { request, store, calls } = await fixture(t);
++  assert.equal((await request('admin', endpoint, draft())).status, 403);
++  assert.equal((await request('alpha', endpoint, draft(), '')).status, 403);
++  for (const body of [
++    { ...draft(), workspaceId: 'beta' }, { ...draft(), model: 'override' }, { ...draft(), requestId: 'bad' },
++    ...['What is 30% of £40?', 'Send an email', 'Who is buyer@example.test?', 'What is the weather today?',
++      'What is my order #4521?', 'a'.repeat(1001)].map(question => ({ ...draft(), question }))
++  ]) assert.equal((await request('alpha', endpoint, body)).status, 400);
++  assert.equal((await request('alpha', '/api/agent-ops/jobs', {
++    type: 'agent_command', payload: { schema: 'runvara-general-question/v1', command: question }
++  })).status, 400);
++  assert.deepEqual(await store.listAgentJobs('alpha'), []);
++  assert.deepEqual(calls, []);
++});
++
++test('the question pilot stays off by default even with a ready provider', async t => {
++  const { request, store } = await fixture(t, false);
++  const bootstrap = await request('alpha', '/api/bootstrap');
++  assert.equal(bootstrap.status, 200);
++  assert.notEqual(bootstrap.body.generalQuestionsEnabled, true);
++  assert.equal((await request('alpha', endpoint, draft())).status, 409);
++  assert.deepEqual(await store.listAgentJobs('alpha'), []);
++});
++
++test('the existing daily AI budget blocks cloud questions before dispatch', async t => {
++  const { request, store, calls, agentOps } = await fixture(t);
++  await agentOps.configureWorkspace('alpha', { dailyAiUnitLimit: 0 });
++  assert.equal((await request('alpha', endpoint, draft())).status, 429);
++  assert.deepEqual(await store.listAgentJobs('alpha'), []);
++  assert.deepEqual(calls, []);
++});
++
++test('signing out before a queued question runs revokes permission to submit it', async t => {
++  const { request, calls, agentOps } = await fixture(t);
++  assert.equal((await request('alpha', endpoint, draft())).status, 202);
++  assert.equal((await request('alpha', '/api/auth/logout', {})).status, 200);
++  await agentOps.tick();
++  assert.deepEqual(calls, []);
++});
++
++test('uncertain settlement withholds the answer and replay never submits a second request', async t => {
++  const { request, calls, agentOps, aiProvider } = await fixture(t);
++  const respond = aiProvider.answerGeneralQuestion;
++  aiProvider.answerGeneralQuestion = async input => {
++    const reply = await respond(input);
++    reply.effects.usageStatus = 'uncertain';
++    return reply;
++  };
++  const input = draft();
++  const { jobId } = (await request('alpha', endpoint, input)).body;
++  await agentOps.tick();
++  assert.deepEqual((await request('alpha', endpoint + '/' + jobId)).body, { jobId, status: 'unavailable' });
++  assert.deepEqual((await request('alpha', endpoint, input)).body, { jobId, status: 'unavailable' });
++  assert.equal((await request('alpha', '/api/agent-ops/jobs/' + jobId + '/retry', {})).status, 409);
++  await agentOps.tick();
++  assert.equal(calls.length, 1);
++});
+diff --git a/saas/server/tests/general-question-browser-check.mjs b/saas/server/tests/general-question-browser-check.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f581cd32283a9e69c6e5758b42c0e8a14a5530c
+--- /dev/null
++++ b/saas/server/tests/general-question-browser-check.mjs
+@@ -0,0 +1,146 @@
++// Run using Node 22 from saas/server. Only localhost, synthetic data and a
++// simulated accounting ledger. Never load production environment or credentials.
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { once } from 'node:events';
++import { mkdtemp, rm } from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import { chromium } from 'playwright';
++import { createPacksmartServer } from '../server.mjs';
++import { createStore, seedWorkspaceState } from '../lib/store.mjs';
++import { createSessionToken } from '../lib/security.mjs';
++import { createAiProvider } from '../lib/ai-provider.mjs';
++import { OPERATOR_BRIEF_ENDPOINT } from '../lib/operator-brief-policy.mjs';
++
++const folder = await mkdtemp(path.join(os.tmpdir(), 'question-ui-'));
++const env = { NODE_ENV:'test', SESSION_SECRET:randomUUID(), CREDENTIALS_KEY:randomUUID(),
++  SHOPIFY_PUBLIC_SYNC_ENABLED:'false', SAAS_STATE_FILE:path.join(folder,'workspace.json'),
++  RUNVARA_GENERAL_QUESTIONS_ENABLED:'true', RUNVARA_OPENAI_ENABLED:'true', OPENAI_API_KEY:'local-synthetic-only-never-send' };
++const store = createStore(env);
++const now = Date.now(), workspaceId = 'illustration', model = 'gpt-5.6-luna';
++const state = seedWorkspaceState({}, {workspaceId, name:'Example workspace', email:'owner@example.test', passwordHash:'fixture'});
++const caps = {maxRequests:5, maxCostMicros:1000000, maxInputTokens:50000, maxOutputTokens:10000, maxTotalTokens:60000};
++const freshness = {checkedAt:now-1000, expiresAt:now+3600000, verified:true};
++state.aiEconomics = {monthlyCostLimitUsd:1, routingMode:'economy', governance:{
++  version:1, enabled:true, currency:'USD', accountingStartAt:now-10000, configuredAt:now-20000, tenantLimits:caps,
++  providers:{openai:{enabled:true, allowedAdapters:['openai-responses'], allowedModels:[model], limits:caps,
++    adapters:{'openai-responses':{enabled:true, atomicUsageCutoverAt:now-10000, generalQuestionModels:{
++      [model]:{...freshness, requestShape:'general-question:v1', endpoint:OPERATOR_BRIEF_ENDPOINT,
++        allBillableInputTokensCovered:true, outputLimitCoversAllBillableOutput:true, maxBillableInputTokens:10000,
++        maxBillableOutputTokens:2000, cacheWriteMode:'reported'}
++    }}},
++    pricing:[{...freshness, version:'synthetic', adapterId:'openai-responses', modelId:model, allInUpperBound:true,
++      currency:'USD', inputMicrosPerMillionTokens:1000000, cachedInputMicrosPerMillionTokens:1000000,
++      cacheWriteMicrosPerMillionTokens:1000000, outputMicrosPerMillionTokens:1000000, requestMicros:0}]
++  }}}};
++const question = 'How does a gearbox work?', text = 'Synthetic answer. Different gear ratios change speed and torque.';
++const reservations = new Set(), calls = [], settled = [], errors = [];
++const ledger = {
++  provider:'supabase',
++  async reserveProviderUsage(id, data) {
++    assert.equal(id, workspaceId);
++    assert.ok(!reservations.has(data.callKey));
++    reservations.add(data.callKey);
++    return {dispatchAllowed:true, reservationId:'synthetic_' + data.jobId, status:'held', currency:'USD',
++      reservedRequests:1, reservedInputTokens:10000, reservedOutputTokens:500, reservedTotalTokens:10500,
++      reservedCostMicros:10500, windowStart:new Date().toISOString().slice(0,7)+'-01', pricingVersion:'synthetic'};
++  },
++  async getOperatorBriefContext(id, jobId) {
++    const j = await store.getAgentJob(id,jobId);
++    return {workspaceId:id, aiEconomics:(await store.get(id)).aiEconomics, executionPolicy:{commanderEnabled:true},
++      job:{workspaceId:id, jobId, type:j.type, status:j.status, workerId:j.worker_id, attempt:j.attempts,
++        leaseUntil:j.lease_until, createdAt:j.created_at, provider:j.ai_provider, model:j.ai_model}};
++  },
++  async settleProviderUsage(id, data) {
++    settled.push(data.outcome);
++    return {reservationId:data.reservationId, status:'settled', accountedCostMicros:60};
++  }
++};
++const aiProvider = createAiProvider({env,store:ledger,fetchImpl:async (url,init) => {
++  const body = JSON.parse(init.body);
++  calls.push(body.input);
++  assert.equal(url, OPERATOR_BRIEF_ENDPOINT);
++  assert.equal(body.input, question);
++  assert.equal(body.store, false);
++  assert.doesNotMatch(init.body, /illustration|owner@example|Example workspace|synthetic-only|tools":/);
++  const response = Response.json({id:'resp_'+randomUUID(), object:'response', model, status:'completed',
++    output:[{content:[{type:'output_text',text}]}],
++    usage:{input_tokens:50, output_tokens:10, total_tokens:60, input_tokens_details:{cached_tokens:0,cache_write_tokens:0}}});
++  Object.defineProperty(response,'url',{value:url});
++  return response;
++}});
++let browser, server;
++try {
++  await store.save(workspaceId,state);
++  // Use a test-only origin for CSRF validation. Assign the ephemeral port
++  // first, then hand the loopback listener to the real application.
++  const { createServer } = await import('node:http');
++  server = createServer();
++  server.listen(0,'127.0.0.1');
++  await once(server,'listening');
++  const base = 'http://127.0.0.1:' + server.address().port;
++  const app = createPacksmartServer({...env,APP_PUBLIC_URL:base}, {store,aiProvider,agentOpsEnabled:false,schedulerEnabled:false,
++    fetchImpl:async () => {errors.push('external request'); throw Error('External calls disabled');}});
++  server.on('request', (req,res) => app.emit('request',req,res));
++  browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
++  for (const width of [390,1440]) {
++    const context = await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
++    const user = state.users[0];
++    const token = createSessionToken({userId:user.id,workspaceId,email:user.email,role:'owner'},env.SESSION_SECRET);
++    await context.addCookies([{name:'packsmart_session',value:token,url:base,httpOnly:true,sameSite:'Strict'}]);
++    const page = await context.newPage();
++    page.setDefaultTimeout(12000);
++    page.on('pageerror', e => errors.push(e.message));
++    await page.route('**/*', route => {
++      const req = route.request(), url = new URL(req.url());
++      if (url.origin !== base || (req.method() !== 'GET' && url.pathname !== '/api/agents/questions')) {
++        errors.push('unexpected ' + req.method() + ' ' + url.pathname);
++        return route.abort();
++      }
++      return route.continue();
++    });
++    await page.goto(base,{waitUntil:'networkidle'});
++    if (await page.locator('#mobile-menu').isVisible()) await page.locator('#mobile-menu').click();
++    await page.locator('#main-nav [data-view="ai-team"]').click();
++    const panel = page.locator('#commander-questions');
++    await panel.locator('summary').click();
++    const ask = async value => {
++      await panel.locator('#general-question').fill(value);
++      await panel.locator('[data-ask]').click();
++    };
++    const before = calls.length;
++    await ask('30% of £40');
++    assert.match(await panel.locator('output').innerText(),/£12/);
++    assert.equal(await panel.locator('[data-cloud]').isVisible(),false);
++    await ask('What is my order #5555?');
++    assert.equal(await panel.locator('[data-cloud]').isVisible(),false);
++    await ask(question);
++    const cloud = panel.locator('[data-ask-cloud]');
++    await cloud.waitFor();
++    assert.equal(calls.length,before);
++    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1),true);
++    const submitted = page.waitForResponse(r => r.url() === base+'/api/agents/questions' && r.request().method() === 'POST');
++    await cloud.click();
++    assert.equal((await submitted).status(),202);
++    await app.packsmart.agentOps.tick();
++    await panel.locator('output').filter({hasText:text}).waitFor();
++    assert.equal(calls.length,before+1);
++    await ask(question);
++    await cloud.click();
++    await panel.locator('output').filter({hasText:text}).waitFor();
++    assert.equal((await store.listAgentJobs(workspaceId)).length,before+1);
++    assert.equal(calls.length,before+1);
++    await context.close();
++    console.log('Question flow passed at '+width+' px');
++  }
++  assert.deepEqual(errors,[]);
++  assert.equal(reservations.size,2);
++  assert.deepEqual(settled,['complete','complete']);
++  assert.deepEqual(calls,[question,question]);
++  await app.packsmart.drain();
++} finally {
++  await browser?.close();
++  if (server?.listening) await new Promise(resolve => server.close(resolve));
++  await rm(folder,{recursive:true,force:true});
++}
+diff --git a/saas/server/tests/operator-brief-admission.test.mjs b/saas/server/tests/operator-brief-admission.test.mjs
+index a73cd3cc32bce7adb28cc76a7ab4153e58038482..1573fe23bc00fc5923d25d51a43b8e2d2a88655b 100644
+--- a/saas/server/tests/operator-brief-admission.test.mjs
++++ b/saas/server/tests/operator-brief-admission.test.mjs
+@@ -6,3 +6,5 @@ import { briefDigest } from '../lib/operator-brief-policy.mjs';
+ import { operatorBriefRoutingPolicyDigest } from '../lib/operator-brief-routing.mjs';
+-import { createStore } from '../lib/store.mjs';
++import { createStore, seedWorkspaceState } from '../lib/store.mjs';
++import { runCommander } from '../lib/agents.mjs';
++import { routeAiWork } from '../lib/ai-economics.mjs';
+ import { createAiProvider } from '../lib/ai-provider.mjs';
+@@ -103,2 +105,212 @@ function routedFixture() {
+ 
++function questionFixture() {
++  const f = fixture();
++  f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = 'true';
++  f.state.agentSettings = { commander: { enabled: true } };
++  f.args.question = 'How does a gearbox work?';
++  f.args.verifyOwner = async () => true;
++  f.args.expiresAt = NOW + 300000;
++  f.adapter = f.state.aiEconomics.governance.providers.openai.adapters[OPERATOR_BRIEF_ADAPTER];
++  f.adapter.generalQuestionModels = { [MODEL]: { ...proof(), requestShape: 'general-question:v1' } };
++  f.options = { env: f.env, store: f.store, now: f.now, fetchImpl: (...args) => f.fetch(...args) };
++  f.ask = () => createAiProvider(f.options).answerGeneralQuestion(f.args);
++  f.available = () => createAiProvider(f.options).generalQuestionAvailable(f.args);
++  return f;
++}
++
++test('general questions send only the question with fixed instructions and settle one job through the existing store', async () => {
++  const f = questionFixture();
++  useAtomicStoreAdapter(f);
++  f.args.command = 'private-probe-command';
++  f.args.run = { summary: 'private-probe-sales', priorities: [{ action: 'private-probe-action' }] };
++  f.state.orders = [{ email: 'private-probe-customer@example.test' }];
++  delete f.adapter.models;
++  assert.equal(f.available(), true);
++  assert.deepEqual(f.events, []);
++  const results = await Promise.all([f.ask(), f.ask()]);
++  const answer = results.find(value => value.used);
++  assert.equal(answer.summary, 'Synthetic verified brief.');
++  assert.equal(answer.effects.accountedCostMicros, 1030);
++  assert.equal(results.filter(value => value.reason === 'AI_LOGICAL_CALL_EXISTS').length, 1);
++  assert.equal(f.posts.length, 1);
++  assert.equal(f.consumptions, 1);
++  const { url, init } = f.posts[0], body = JSON.parse(init.body);
++  assert.equal(url, OPERATOR_BRIEF_ENDPOINT);
++  assert.equal(init.redirect, 'error');
++  assert.deepEqual(body, { model: MODEL, input: f.args.question, instructions: body.instructions,
++    max_output_tokens: 500, reasoning: { effort: 'low' }, store: false });
++  assert.match(body.instructions, /no workspace data, live sources or tools/);
++  assert.doesNotMatch(init.body, /private-probe|brief_fixture|job_fixture|synthetic-local-test-key/);
++  assert.doesNotMatch(JSON.stringify(f.rpcCalls), /gearbox|private-probe|synthetic-local-test-key|Synthetic verified brief/);
++  assert.equal((await f.run()).reason, 'AI_TOKEN_BOUND_UNVERIFIED');
++});
++
++test('a brief and a general question cannot each spend against the same job', async () => {
++  const f = questionFixture(), g = questionFixture();
++  assert.equal((await f.ask()).used, true);
++  assert.equal((await f.run()).used, false);
++  assert.equal((await g.run()).used, true);
++  assert.equal((await g.ask()).used, false);
++  const key = 'job_fixture:operator-brief:v1';
++  assert.notEqual(f.reservations.get(key).input.requestFingerprint, g.reservations.get(key).input.requestFingerprint);
++  for (const run of [f, g]) {
++    assert.equal(run.reservations.size, 1);
++    assert.equal(run.posts.length, 1);
++    assert.equal(run.settlements.length, 1);
++  }
++});
++
++test('the pilot needs a dedicated switch, proof, capped policy and durable store, independent of ordinary brief authority', async () => {
++  const changes = [
++    f => { delete f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED; },
++    f => { f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = '1'; },
++    f => { f.env.RUNVARA_OPENAI_ENABLED = 'false'; },
++    f => { f.env.OPENAI_API_KEY = ''; },
++    f => { f.env.OPENAI_API_BASE_URL = 'https://example.invalid'; },
++    f => { f.store.provider = 'file'; },
++    f => { f.args.workspaceId = 'another-tenant'; },
++    f => { delete f.state.agentSettings; },
++    f => { f.state.agentOps = { paused: true }; },
++    f => { delete f.adapter.generalQuestionModels; },
++    f => { f.adapter.generalQuestionModels[MODEL] = proof(); },
++    f => { f.adapter.generalQuestionModels[MODEL].expiresAt = NOW; },
++    f => { f.env.RUNVARA_AI_FUTURE_ALLOWANCE_ENABLED = 'true'; f.state.aiEconomics.governance.futureAllowance = {}; },
++    f => { f.state.aiEconomics.monthlyCostLimitUsd = null; },
++    f => { f.state.aiEconomics.monthlyCostLimitUsd = 0.01; },
++    f => { f.state.aiEconomics.governance.tenantLimits.maxCostMicros = 10509; },
++    f => { f.state.aiEconomics.governance.providers.openai.limits.maxTotalTokens = 10499; }
++  ];
++  for (const key of Object.keys(limits())) {
++    changes.push(f => { delete f.state.aiEconomics.governance.tenantLimits[key]; },
++      f => { f.state.aiEconomics.governance.providers.openai.limits[key] = 0; });
++  }
++  for (const change of changes) {
++    const f = questionFixture();
++    change(f);
++    assert.equal(f.available(), false, String(change));
++    assert.equal((await f.ask()).used, false, String(change));
++    assert.deepEqual(f.events, []);
++  }
++  const f = questionFixture();
++  const dormant = providerModule.createRoutingBoundAiProvider({ ...f.options,
++    readRoutingEvidence: async () => { f.events.push('unexpected routing read'); } });
++  assert.equal(dormant.generalQuestionAvailable(f.args), false);
++  assert.equal((await dormant.answerGeneralQuestion(f.args)).used, false);
++  assert.deepEqual(f.events, []);
++});
++
++test('direct identifiers in a business command keep the review local even when paid briefs are enabled', async () => {
++  for (const command of ['Review customer data for customer@example.test', 'Check order #2541',
++    'Audit access\u200b_token=sample', 'Review supplier phone 07700 900123']) {
++    const f = fixture();
++    f.args.command = command;
++    assert.equal((await f.run()).reason, 'AI_PRIVATE_COMMAND_LOCAL_ONLY');
++    assert.deepEqual(f.events, []);
++  }
++});
++
++test('rejected question input cannot trigger provider admission or fall back to a business summary', async () => {
++  for (const question of [undefined, '', {}, 'x'.repeat(1001), '2 + 3', 'Show my orders', 'Send an email to owner@example.test']) {
++    const f = questionFixture();
++    f.args.question = question;
++    assert.equal((await f.ask()).reason, 'AI_GENERAL_QUESTION_INVALID');
++    assert.deepEqual(f.events, []);
++  }
++});
++
++test('general questions recheck the owner and session deadline before the only permitted POST', async () => {
++  for (const mode of ['expired','unavailable','revoked','expired-after-check']) {
++    const f = questionFixture();
++    f.args.expiresAt = mode === 'expired' ? NOW : NOW + 500;
++    f.args.verifyOwner = async () => {
++      if (mode === 'unavailable') throw Error('unavailable');
++      if (mode === 'expired-after-check') f.advance(501);
++      return mode !== 'revoked';
++    };
++    const reply = await f.ask();
++    assert.equal(reply.used, false);
++    assert.equal(f.posts.length, 0);
++    assert.equal(f.reservations.size, mode === 'expired' ? 0 : 1);
++  }
++});
++
++test('changes after reservation hold exposure without sending a general question', async () => {
++  for (const change of [
++    f => { f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = 'false'; },
++    f => { f.env.OPENAI_API_KEY = 'synthetic-replacement-test-key'; },
++    f => { f.state.aiEconomics.monthlyCostLimitUsd = 1; },
++    f => { f.adapter.generalQuestionModels[MODEL].maxBillableInputTokens++; },
++    f => { delete f.state.agentSettings; },
++    f => { delete f.adapter.generalQuestionModels; },
++    f => { f.state.agentOps = { paused: true }; },
++    (f, ack) => { ack.reservedCostMicros--; }
++  ]) {
++    const f = questionFixture(), reserve = f.store.reserveProviderUsage;
++    f.store.reserveProviderUsage = async (...args) => {
++      const ack = await reserve(...args);
++      change(f, ack);
++      return ack;
++    };
++    const result = await f.ask();
++    assert.equal(result.used, false);
++    assert.equal(result.effects.usageStatus, 'held');
++    assert.equal(f.reservations.size, 1);
++    assert.equal(f.posts.length, 0);
++    assert.equal(f.settlements.length, 0);
++  }
++});
++
++test('general questions respect atomic denials and never retry a lost response', async () => {
++  const blocked = questionFixture();
++  blocked.store.reserveProviderUsage = async () => ({ dispatchAllowed: false, reason: 'AI_BUDGET_EXCEEDED' });
++  assert.equal(blocked.available(), true);
++  assert.equal((await blocked.ask()).reason, 'AI_BUDGET_EXCEEDED');
++  assert.equal(blocked.posts.length, 0);
++  const f = questionFixture();
++  let attempts = 0;
++  f.fetch = async () => { attempts++; throw new Error('Synthetic lost response'); };
++  assert.equal((await f.ask()).effects.usageStatus, 'uncertain');
++  assert.equal((await f.ask()).reason, 'AI_LOGICAL_CALL_EXISTS');
++  assert.equal(attempts, 1);
++  assert.equal(f.settlements.length, 1);
++  assert.equal(f.settlements[0].outcome, 'uncertain');
++});
++
++for (const [subject, expectedFinding] of [
++  ['pending approvals', /approvals? (?:is|are) pending/i],
++  ['spend limits', /budget|spending limit/i],
++  ['customer data', /customer (?:records|data)/i]
++]) {
++  test(`operator brief stays focused on ${subject} across ordinary, deep and full audit requests`, async () => {
++    let plainBody;
++    for (const prefix of ['Review', 'Deep review of', 'Full audit of']) {
++      const command = `${prefix} ${subject}`;
++      const f = fixture();
++      const state = Object.assign(seedWorkspaceState({}, { workspaceId: f.args.workspaceId, email: 'private-probe@example.test' }), f.state);
++      state.approvals = [{ id: 'private-probe-approval', status: 'pending', action: 'private-probe-action' }];
++      state.products = [{ id: 'p1', status: 'active', variants: [{ id: 'v1', sku: 'private-probe-sku', price: 10, inventory: 1, available: true }] }];
++      state.economics['private-probe-sku'] = { landed: 12, packing: 0, handling: 0, delivery: 0, paymentFee: 0, channelFee: 0, advertising: 0, otherVariable: 0 };
++      const approvalsBefore = structuredClone(state.approvals);
++      const run = await runCommander(state, command, { now: new Date(NOW) });
++      assert.deepEqual(run.routedAgents, ['compliance']);
++      assert.deepEqual(state.approvals, approvalsBefore);
++      Object.assign(f.args, { command, run, state, route: routeAiWork(state, { jobType: 'agent_command', payload: { command } }) });
++      assert.equal((await f.run()).used, true);
++      assert.equal(f.posts.length, 1);
++      const body = JSON.parse(f.posts[0].init.body);
++      const [echo, , json] = body.input.split('\n');
++      assert.equal(echo, 'User request: ' + command);
++      const findings = JSON.parse(json);
++      assert.deepEqual(Object.keys(findings).sort(), ['priorities', 'summary', 'urgentRisks', 'workStatus']);
++      assert.equal(findings.workStatus, 'COMPLETED');
++      assert.match(findings.summary, expectedFinding);
++      assert.doesNotMatch(json, /private-probe|stock|catalogue|revenue|shopify|retained order/i);
++      if (subject !== 'pending approvals') assert.doesNotMatch(json, /approvals? (?:is|are) pending/i);
++      const withoutEcho = { ...body, input: body.input.slice(echo.length + 1) };
++      if (prefix === 'Review') plainBody = withoutEcho;
++      else assert.deepEqual(withoutEcho, plainBody);
++    }
++  });
++}
++
+ test('routing evidence binds one existing atomic reservation and is revalidated before one dispatch', async () => {
+diff --git a/saas/server/tests/static-revalidation.test.mjs b/saas/server/tests/static-revalidation.test.mjs
+index a07301ac9440bc9666e4a8b771784973ad447170..3693aa1cfc769f9483cf4ec8923e8a003623c945 100644
+--- a/saas/server/tests/static-revalidation.test.mjs
++++ b/saas/server/tests/static-revalidation.test.mjs
+@@ -25,2 +25,4 @@ const ASSETS = [
+   ['/app.js', 'app.js', 'text/javascript; charset=utf-8', 'no-cache'],
++  ['/commander-questions.js', 'commander-questions.js', 'text/javascript; charset=utf-8', 'no-cache'],
++  ['/commander-calculator.mjs', 'server/lib/commander-calculator.mjs', 'text/javascript; charset=utf-8', 'no-cache'],
+   ['/presentation.js', 'presentation.js', 'text/javascript; charset=utf-8', 'no-cache'],
+@@ -39,3 +41,4 @@ test('Signal Board styles have a new cache key while the application shell reval
+   const html = await fs.readFile(assetUrl('index.html'), 'utf8');
+-  assert.match(html, /href="\/styles\.css\?v=6\.15\.2-command-pulse-v1"/);
++  assert.match(html, /href="\/styles\.css\?v=6\.15\.2-command-pulse-v2"/);
++  assert.match(html, /src="\/commander-questions\.js\?v=3"/);
+   assert.match(html, /src="\/brief-history-ui\.js\?v=6\.15\.2"/);
+diff --git a/saas/styles.css b/saas/styles.css
+index fa09aa0b7e7e94cf817409b5e64b89fafa72546e..39ffb6169ab3ebbe68a90036d26d55f9dd93b749 100644
+--- a/saas/styles.css
++++ b/saas/styles.css
+@@ -1296,2 +1296,21 @@ dialog,#connection-dialog { background: var(--surface-raised); border-color: #43
+ .command-form .form-error:empty { display: none; }
++#commander-questions { min-width: 0; border-top: 1px solid var(--line-bright); padding-top: 1rem; }
++#commander-questions summary { color: var(--gold-light); cursor: pointer; font-weight: 700; }
++#commander-questions .tag { margin-left: .4rem; }
++#commander-questions .question-content { display: grid; grid-template-columns: minmax(0,1fr); gap: .65rem; margin-top: 1rem; }
++#commander-questions textarea { display: block; width: 100%; min-width: 0; resize: vertical; font-size: 16px; }
++#commander-questions button { justify-self: start; }
++#commander-questions output { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
++#commander-questions output:empty, #commander-questions[hidden], #commander-questions [hidden] { display: none; }
++#commander-questions [data-handoff] textarea { margin-top: .5rem; color: var(--silver); field-sizing: content; min-height: 5.5rem; max-height: 18rem; }
++#commander-questions [data-handoff] { padding: 1rem; border: 1px solid var(--line-bright); border-radius: 14px; min-width: 0; }
++#commander-questions [data-handoff] label { color: var(--gold-light); font-weight: 700; }
++#commander-questions [data-handoff] p { font-size: .88rem; line-height: 1.5; margin: .5rem 0 0; }
++#commander-questions [data-handoff] p:empty { display: none; }
++#commander-questions .question-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
++#commander-questions .question-actions > :not([hidden]) { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: .6rem .9rem; font-size: .9rem; }
++#commander-questions .question-actions a { color: var(--gold-light); text-decoration: underline; text-underline-offset: .17em; }
++@media (max-width: 540px) {
++  #commander-questions .question-actions > * { flex: 1 1 100%; }
++}
+ .commander-result { padding: 1.25rem; border-left: 3px solid var(--gold); box-shadow: var(--glow-gold); }
