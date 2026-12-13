@@ -23,6 +23,8 @@ const ASSETS = [
   ['/', 'index.html', 'text/html; charset=utf-8', 'no-cache'],
   ['/index.html', 'index.html', 'text/html; charset=utf-8', 'no-cache'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8', 'no-cache'],
+  ['/commander-questions.js', 'commander-questions.js', 'text/javascript; charset=utf-8', 'no-cache'],
+  ['/commander-calculator.mjs', 'server/lib/commander-calculator.mjs', 'text/javascript; charset=utf-8', 'no-cache'],
   ['/presentation.js', 'presentation.js', 'text/javascript; charset=utf-8', 'no-cache'],
   ['/control-ui.js', 'control-ui.js', 'text/javascript; charset=utf-8', 'no-cache'],
   ['/outcomes-ui.js', 'outcomes-ui.js', 'text/javascript; charset=utf-8', 'no-cache'],
@@ -30,14 +32,17 @@ const ASSETS = [
   ['/brief-history-ui.js', 'brief-history-ui.js', 'text/javascript; charset=utf-8', 'no-cache'],
   ['/connections-ui.js', 'connections-ui.js', 'text/javascript; charset=utf-8', 'no-cache'],
   ['/styles.css', 'styles.css', 'text/css; charset=utf-8', 'public, max-age=300'],
+  ['/commander-questions.css', 'commander-questions.css', 'text/css; charset=utf-8', 'public, max-age=300'],
   ['/favicon.svg', 'favicon.svg', 'image/svg+xml', 'public, max-age=300']
 ];
 const assetUrl = filename => new URL(`../../${filename}`, import.meta.url);
 const contentTag = bytes => `"sha256-${crypto.createHash('sha256').update(bytes).digest('hex')}"`;
 
-test('Signal Board styles have a new cache key while the application shell revalidates', async () => {
+test('Signal Board and Brain styles use independent cache keys while the application shell revalidates', async () => {
   const html = await fs.readFile(assetUrl('index.html'), 'utf8');
   assert.match(html, /href="\/styles\.css\?v=6\.15\.2-command-pulse-v1"/);
+  assert.match(html, /href="\/commander-questions\.css\?v=1"/);
+  assert.match(html, /src="\/commander-questions\.js\?v=4"/);
   assert.match(html, /src="\/brief-history-ui\.js\?v=6\.15\.2"/);
 });
 

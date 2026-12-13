@@ -4,7 +4,9 @@ import * as providerModule from '../lib/ai-provider.mjs';
 import { readFile } from 'node:fs/promises';
 import { briefDigest } from '../lib/operator-brief-policy.mjs';
 import { operatorBriefRoutingPolicyDigest } from '../lib/operator-brief-routing.mjs';
-import { createStore } from '../lib/store.mjs';
+import { createStore, seedWorkspaceState } from '../lib/store.mjs';
+import { runCommander } from '../lib/agents.mjs';
+import { routeAiWork } from '../lib/ai-economics.mjs';
 import { createAiProvider } from '../lib/ai-provider.mjs';
 import { OPERATOR_BRIEF_ADAPTER, OPERATOR_BRIEF_ENDPOINT, OPERATOR_BRIEF_SHAPE } from '../lib/operator-brief-policy.mjs';
 
@@ -99,6 +101,247 @@ function routedFixture() {
   f.run = () => providerModule.createRoutingBoundAiProvider({ env: f.env, store: f.store, now: f.now,
     fetchImpl: (...args) => f.fetch(...args), readRoutingEvidence: (...args) => f.readRoutingEvidence(...args) }).enhanceCommander(f.args);
   return f;
+}
+
+function questionFixture() {
+  const f = fixture();
+  f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = 'true';
+  f.state.agentSettings = { commander: { enabled: true } };
+  f.args.question = 'How does a gearbox work?';
+  f.args.verifyOwner = async () => true;
+  f.args.expiresAt = NOW + 300000;
+  f.adapter = f.state.aiEconomics.governance.providers.openai.adapters[OPERATOR_BRIEF_ADAPTER];
+  f.adapter.generalQuestionModels = { [MODEL]: { ...proof(), requestShape: 'general-question:v1' } };
+  f.options = { env: f.env, store: f.store, now: f.now, fetchImpl: (...args) => f.fetch(...args) };
+  f.ask = () => createAiProvider(f.options).answerGeneralQuestion(f.args);
+  f.available = () => createAiProvider(f.options).generalQuestionAvailable(f.args);
+  return f;
+}
+
+test('general questions send only the question with fixed instructions and settle one job through the existing store', async () => {
+  const f = questionFixture();
+  useAtomicStoreAdapter(f);
+  f.args.command = 'private-probe-command';
+  f.args.run = { summary: 'private-probe-sales', priorities: [{ action: 'private-probe-action' }] };
+  f.state.orders = [{ email: 'private-probe-customer@example.test' }];
+  delete f.adapter.models;
+  assert.equal(f.available(), true);
+  assert.deepEqual(f.events, []);
+  const results = await Promise.all([f.ask(), f.ask()]);
+  const answer = results.find(value => value.used);
+  assert.equal(answer.summary, 'Synthetic verified brief.');
+  assert.equal(answer.effects.accountedCostMicros, 1030);
+  assert.equal(results.filter(value => value.reason === 'AI_LOGICAL_CALL_EXISTS').length, 1);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.consumptions, 1);
+  const { url, init } = f.posts[0], body = JSON.parse(init.body);
+  assert.equal(url, OPERATOR_BRIEF_ENDPOINT);
+  assert.equal(init.redirect, 'error');
+  assert.deepEqual(body, { model: MODEL, input: f.args.question, instructions: body.instructions,
+    max_output_tokens: 500, reasoning: { effort: 'low' }, store: false });
+  assert.match(body.instructions, /no workspace data, live sources or tools/);
+  assert.doesNotMatch(init.body, /private-probe|brief_fixture|job_fixture|synthetic-local-test-key/);
+  assert.doesNotMatch(JSON.stringify(f.rpcCalls), /gearbox|private-probe|synthetic-local-test-key|Synthetic verified brief/);
+  assert.equal((await f.run()).reason, 'AI_TOKEN_BOUND_UNVERIFIED');
+});
+
+test('question settlement requires consistent token and cost evidence and never repeats a submission', async () => {
+  for (const [input, output, cost, expected] of [
+    [83, 5, 98, true], [10000, 500, '10510', true],
+    [10001, 5, 10016, false], [83, 501, 594, false],
+    [83, 5, 10511, false], [83, 5, '900719925474099312345', false]
+  ]) {
+    const f = questionFixture(), settle = f.store.settleProviderUsage;
+    f.fetch = async (...args) => {
+      f.posts.push(args);
+      return response({ ...receiptBody(), usage: {
+        input_tokens: input, output_tokens: output, total_tokens: input + output,
+        input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }
+      } });
+    };
+    f.store.settleProviderUsage = async (...args) => ({ ...await settle(...args), accountedCostMicros: cost });
+    const answer = await f.ask();
+    assert.equal(answer.used, expected);
+    assert.equal(f.settlements[0].receipt.totalTokens, input + output);
+    assert.equal(f.settlements[0].outcome, 'complete');
+    if (!expected) {
+      assert.equal(answer.reason, 'AI_USAGE_SETTLEMENT_UNCERTAIN');
+      assert.equal(answer.effects.usageStatus, 'uncertain');
+      assert.equal(answer.effects.accountedCostMicros, null);
+      assert.equal(answer.summary, undefined);
+    }
+    assert.equal((await f.ask()).reason, 'AI_LOGICAL_CALL_EXISTS');
+    assert.equal(f.posts.length, 1);
+    assert.equal(f.settlements.length, 1);
+  }
+});
+
+test('a brief and a general question cannot each spend against the same job', async () => {
+  const f = questionFixture(), g = questionFixture();
+  assert.equal((await f.ask()).used, true);
+  assert.equal((await f.run()).used, false);
+  assert.equal((await g.run()).used, true);
+  assert.equal((await g.ask()).used, false);
+  const key = 'job_fixture:operator-brief:v1';
+  assert.notEqual(f.reservations.get(key).input.requestFingerprint, g.reservations.get(key).input.requestFingerprint);
+  for (const run of [f, g]) {
+    assert.equal(run.reservations.size, 1);
+    assert.equal(run.posts.length, 1);
+    assert.equal(run.settlements.length, 1);
+  }
+});
+
+test('the pilot needs a dedicated switch, proof, capped policy and durable store, independent of ordinary brief authority', async () => {
+  const changes = [
+    f => { delete f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED; },
+    f => { f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = '1'; },
+    f => { f.env.RUNVARA_OPENAI_ENABLED = 'false'; },
+    f => { f.env.OPENAI_API_KEY = ''; },
+    f => { f.env.OPENAI_API_BASE_URL = 'https://example.invalid'; },
+    f => { f.store.provider = 'file'; },
+    f => { f.args.workspaceId = 'another-tenant'; },
+    f => { delete f.state.agentSettings; },
+    f => { f.state.agentOps = { paused: true }; },
+    f => { delete f.adapter.generalQuestionModels; },
+    f => { f.adapter.generalQuestionModels[MODEL] = proof(); },
+    f => { f.adapter.generalQuestionModels[MODEL].expiresAt = NOW; },
+    f => { f.env.RUNVARA_AI_FUTURE_ALLOWANCE_ENABLED = 'true'; f.state.aiEconomics.governance.futureAllowance = {}; },
+    f => { f.state.aiEconomics.monthlyCostLimitUsd = null; },
+    f => { f.state.aiEconomics.monthlyCostLimitUsd = 0.01; },
+    f => { f.state.aiEconomics.governance.tenantLimits.maxCostMicros = 10509; },
+    f => { f.state.aiEconomics.governance.providers.openai.limits.maxTotalTokens = 10499; }
+  ];
+  for (const key of Object.keys(limits())) {
+    changes.push(f => { delete f.state.aiEconomics.governance.tenantLimits[key]; },
+      f => { f.state.aiEconomics.governance.providers.openai.limits[key] = 0; });
+  }
+  for (const change of changes) {
+    const f = questionFixture();
+    change(f);
+    assert.equal(f.available(), false, String(change));
+    assert.equal((await f.ask()).used, false, String(change));
+    assert.deepEqual(f.events, []);
+  }
+  const f = questionFixture();
+  const dormant = providerModule.createRoutingBoundAiProvider({ ...f.options,
+    readRoutingEvidence: async () => { f.events.push('unexpected routing read'); } });
+  assert.equal(dormant.generalQuestionAvailable(f.args), false);
+  assert.equal((await dormant.answerGeneralQuestion(f.args)).used, false);
+  assert.deepEqual(f.events, []);
+});
+
+test('direct identifiers in a business command keep the review local even when paid briefs are enabled', async () => {
+  for (const command of ['Review customer data for customer@example.test', 'Check order #2541',
+    'Audit access\u200b_token=sample', 'Review supplier phone 07700 900123']) {
+    const f = fixture();
+    f.args.command = command;
+    assert.equal((await f.run()).reason, 'AI_PRIVATE_COMMAND_LOCAL_ONLY');
+    assert.deepEqual(f.events, []);
+  }
+});
+
+test('rejected question input cannot trigger provider admission or fall back to a business summary', async () => {
+  for (const question of [undefined, '', {}, 'x'.repeat(1001), '2 + 3', 'Show my orders', 'Send an email to owner@example.test']) {
+    const f = questionFixture();
+    f.args.question = question;
+    assert.equal((await f.ask()).reason, 'AI_GENERAL_QUESTION_INVALID');
+    assert.deepEqual(f.events, []);
+  }
+});
+
+test('general questions recheck the owner and session deadline before the only permitted POST', async () => {
+  for (const mode of ['expired','unavailable','revoked','expired-after-check']) {
+    const f = questionFixture();
+    f.args.expiresAt = mode === 'expired' ? NOW : NOW + 500;
+    f.args.verifyOwner = async () => {
+      if (mode === 'unavailable') throw Error('unavailable');
+      if (mode === 'expired-after-check') f.advance(501);
+      return mode !== 'revoked';
+    };
+    const reply = await f.ask();
+    assert.equal(reply.used, false);
+    assert.equal(f.posts.length, 0);
+    assert.equal(f.reservations.size, mode === 'expired' ? 0 : 1);
+  }
+});
+
+test('changes after reservation hold exposure without sending a general question', async () => {
+  for (const change of [
+    f => { f.env.RUNVARA_GENERAL_QUESTIONS_ENABLED = 'false'; },
+    f => { f.env.OPENAI_API_KEY = 'synthetic-replacement-test-key'; },
+    f => { f.state.aiEconomics.monthlyCostLimitUsd = 1; },
+    f => { f.adapter.generalQuestionModels[MODEL].maxBillableInputTokens++; },
+    f => { delete f.state.agentSettings; },
+    f => { delete f.adapter.generalQuestionModels; },
+    f => { f.state.agentOps = { paused: true }; },
+    (f, ack) => { ack.reservedCostMicros--; }
+  ]) {
+    const f = questionFixture(), reserve = f.store.reserveProviderUsage;
+    f.store.reserveProviderUsage = async (...args) => {
+      const ack = await reserve(...args);
+      change(f, ack);
+      return ack;
+    };
+    const result = await f.ask();
+    assert.equal(result.used, false);
+    assert.equal(result.effects.usageStatus, 'held');
+    assert.equal(f.reservations.size, 1);
+    assert.equal(f.posts.length, 0);
+    assert.equal(f.settlements.length, 0);
+  }
+});
+
+test('general questions respect atomic denials and never retry a lost response', async () => {
+  const blocked = questionFixture();
+  blocked.store.reserveProviderUsage = async () => ({ dispatchAllowed: false, reason: 'AI_BUDGET_EXCEEDED' });
+  assert.equal(blocked.available(), true);
+  assert.equal((await blocked.ask()).reason, 'AI_BUDGET_EXCEEDED');
+  assert.equal(blocked.posts.length, 0);
+  const f = questionFixture();
+  let attempts = 0;
+  f.fetch = async () => { attempts++; throw new Error('Synthetic lost response'); };
+  assert.equal((await f.ask()).effects.usageStatus, 'uncertain');
+  assert.equal((await f.ask()).reason, 'AI_LOGICAL_CALL_EXISTS');
+  assert.equal(attempts, 1);
+  assert.equal(f.settlements.length, 1);
+  assert.equal(f.settlements[0].outcome, 'uncertain');
+});
+
+for (const [subject, expectedFinding] of [
+  ['pending approvals', /approvals? (?:is|are) pending/i],
+  ['spend limits', /budget|spending limit/i],
+  ['customer data', /customer (?:records|data)/i]
+]) {
+  test(`operator brief stays focused on ${subject} across ordinary, deep and full audit requests`, async () => {
+    let plainBody;
+    for (const prefix of ['Review', 'Deep review of', 'Full audit of']) {
+      const command = `${prefix} ${subject}`;
+      const f = fixture();
+      const state = Object.assign(seedWorkspaceState({}, { workspaceId: f.args.workspaceId, email: 'private-probe@example.test' }), f.state);
+      state.approvals = [{ id: 'private-probe-approval', status: 'pending', action: 'private-probe-action' }];
+      state.products = [{ id: 'p1', status: 'active', variants: [{ id: 'v1', sku: 'private-probe-sku', price: 10, inventory: 1, available: true }] }];
+      state.economics['private-probe-sku'] = { landed: 12, packing: 0, handling: 0, delivery: 0, paymentFee: 0, channelFee: 0, advertising: 0, otherVariable: 0 };
+      const approvalsBefore = structuredClone(state.approvals);
+      const run = await runCommander(state, command, { now: new Date(NOW) });
+      assert.deepEqual(run.routedAgents, ['compliance']);
+      assert.deepEqual(state.approvals, approvalsBefore);
+      Object.assign(f.args, { command, run, state, route: routeAiWork(state, { jobType: 'agent_command', payload: { command } }) });
+      assert.equal((await f.run()).used, true);
+      assert.equal(f.posts.length, 1);
+      const body = JSON.parse(f.posts[0].init.body);
+      const [echo, , json] = body.input.split('\n');
+      assert.equal(echo, 'User request: ' + command);
+      const findings = JSON.parse(json);
+      assert.deepEqual(Object.keys(findings).sort(), ['priorities', 'summary', 'urgentRisks', 'workStatus']);
+      assert.equal(findings.workStatus, 'COMPLETED');
+      assert.match(findings.summary, expectedFinding);
+      assert.doesNotMatch(json, /private-probe|stock|catalogue|revenue|shopify|retained order/i);
+      if (subject !== 'pending approvals') assert.doesNotMatch(json, /approvals? (?:is|are) pending/i);
+      const withoutEcho = { ...body, input: body.input.slice(echo.length + 1) };
+      if (prefix === 'Review') plainBody = withoutEcho;
+      else assert.deepEqual(withoutEcho, plainBody);
+    }
+  });
 }
 
 test('routing evidence binds one existing atomic reservation and is revalidated before one dispatch', async () => {

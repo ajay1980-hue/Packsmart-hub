@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { questionJob, makeQuestionJob, verifyEnqueue, runQuestion, readQuestionResult } from './general-question.mjs';
 import { AGENT_DEFINITIONS, recordAgentRun, runCommander } from './agents.mjs';
+import { checkCommandLength } from './commander-routing.mjs';
 import { CONNECTORS, isShopifyOrderSourceFailure, shopifyOrderReadHold, orderReadHeld, shopifyOrderReadBudgetExhausted } from './connection-centre.mjs';
 import { runConnectionDoctor } from './connection-doctor.mjs';
 import { addAudit, recordWork } from './events.mjs';
@@ -143,7 +145,7 @@ function normalizeJob(input, workspaceId, actor, state) {
   const provider = safeText(input?.provider || payload.provider, 80) || null;
   if (provider && !CONNECTORS[provider]) throw Object.assign(new Error('Unknown provider'), { status:400, code:'PROVIDER_NOT_FOUND' });
   if (type === 'agent_command') {
-    payload.command = safeText(payload.command, 1000);
+    payload.command = checkCommandLength(payload.command);
     if (!payload.command) throw Object.assign(new Error('Command required'), { status:400, code:'COMMAND_REQUIRED' });
   }
   if (type === 'connection_sync' && !provider) throw Object.assign(new Error('Provider required'), { status:400, code:'PROVIDER_REQUIRED' });
@@ -154,6 +156,7 @@ function normalizeJob(input, workspaceId, actor, state) {
     throw Object.assign(new Error('AI units must be a finite non-negative number'), { status:400, code:'VALIDATION_FAILED' });
   }
   const idempotencyKey = safeText(input?.idempotencyKey, 180) || `${type}:${provider || 'none'}:${crypto.randomUUID()}`;
+  if (questionJob(payload, idempotencyKey)) throw Object.assign(new Error('Use the owner question panel'), {status:400,code:'GENERAL_QUESTION_DEDICATED_ROUTE_REQUIRED'});
   const settings = ensureAgentOps(state);
   const route = routeAiWork(state,{jobType:type,payload});
   return {
@@ -354,12 +357,29 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
   }
 
   async function enqueue(workspaceId, input, actor = 'system') {
+    return enqueueWork(workspaceId, input, actor);
+  }
+
+  async function enqueueQuestion(workspaceId, body, auth) {
+    return enqueueWork(workspaceId, body, auth.actorId, auth);
+  }
+
+  async function questionStatus(workspaceId, jobId, auth) {
+    const job = await store.getAgentJob(workspaceId, jobId, { includeReport:true });
+    return readQuestionResult(env, workspaceId, jobId, job, auth);
+  }
+
+  async function enqueueWork(workspaceId, input, actor, questionAuth = null) {
     const queued = await withWorkspaceLock(workspaceId, async () => {
       const state = await store.get(workspaceId);
       if (!state) throw Object.assign(new Error('Workspace not found'), { status:404, code:'WORKSPACE_NOT_FOUND' });
       const settings = ensureAgentOps(state);
       if (!settings.enabled || settings.paused) throw Object.assign(new Error('Agent operations are paused'), { status:409, code:'AGENT_OPS_PAUSED' });
-      const job = normalizeJob(input, workspaceId, actor, state);
+      const job = questionAuth ? makeQuestionJob(state, workspaceId, questionAuth, input, env, aiProvider, {
+        id:'job_' + crypto.randomUUID(), workspaceId, type:'agent_command', provider:null, status:'queued', attempts:0,
+        priority:AGENT_JOB_TYPES.agent_command.priority, aiUnits:AGENT_JOB_TYPES.agent_command.aiUnits,
+        concurrencyLimit:settings.maxConcurrentJobs, availableAt:nowIso(), createdAt:nowIso(), updatedAt:nowIso()
+      }) : normalizeJob(input, workspaceId, actor, state);
       if (job.aiUnits > 0) {
         const used = await store.agentOpsUsage(workspaceId, new Date().toISOString().slice(0,10));
         if (used + job.aiUnits > settings.dailyAiUnitLimit) {
@@ -369,9 +389,13 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
         }
       }
       const queued = await store.enqueueAgentJob(workspaceId, job);
-      addAudit(state, { type:'agent_job_queued', actor, detail:{ jobId:queued.id, type:queued.type, provider:queued.provider, priority:queued.priority } });
-      await store.save(workspaceId, state);
-      return queued;
+      const receipt = questionAuth ? verifyEnqueue(env, queued, job, questionAuth, input) : queued;
+      if (!questionAuth || queued.id === job.id) {
+        addAudit(state, { type:'agent_job_queued', actor, detail:{ jobId:queued.id, type:queued.type, provider:queued.provider,
+          priority:queued.priority, ...(questionAuth ? { purpose:'general_question' } : {}) } });
+        await store.save(workspaceId, state);
+      }
+      return receipt;
     });
     if (queued.status === 'queued') wake();
     return queued;
@@ -419,21 +443,29 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
       if (!settings.enabled || settings.paused) throw Object.assign(new Error('Agent operations are paused'), { code:'AGENT_OPS_PAUSED' });
       const payload = job.payload || {};
       let result;
-      if (job.type === 'agent_command') {
+      const jobContext = Object.freeze({workspaceId,jobId:job.id,type:job.type,status:job.status,
+        workerId:job.worker_id === workerId ? workerId : null,attempt:job.attempts,leaseUntil:job.lease_until,createdAt:job.created_at});
+      if (questionJob(payload, job.idempotency_key)) {
+        result = await runQuestion({state, job, jobContext, env, aiProvider, now, aiEffects, store});
+      } else if (job.type === 'agent_command') {
         const runId = `agent_run_${crypto.randomUUID()}`;
         recordWork(state, { id:runId, title:safeText(payload.command,1000), source:'agent-ops', status:'IN PROGRESS', evidence:[] });
-        const run = await runCommander(state, safeText(payload.command,1000), {
+        const run = await runCommander(state, checkCommandLength(payload.command), {
           actor:job.actor || 'agent-ops', runId,
           lowStockThreshold:state.settings?.lowStockThreshold ?? 20,
           marginFloor:state.settings?.marginFloor ?? 20
         });
         const route={provider:job.ai_provider || job.aiProvider || 'runvara',model:job.ai_model || job.aiModel || 'deterministic',tier:job.ai_tier || job.aiTier || 'deterministic'};
         let aiEnhancement={used:false,reason:'PROVIDER_NOT_CONFIGURED',route};
-        if (aiProvider) {
+        // A job queued before this routing change can carry a paid route.
+        // Retain its original audit fields but never dispatch a local answer.
+        if (run.localOnly) {
+          aiEnhancement = { used: false, reason: 'LOCAL_ANALYSIS', route,
+            effects: { submissionAttempts: 0, confirmedSubmissions: 0, uncertainSubmissions: 0, usageStatus: 'none' } };
+        } else if (aiProvider) {
           try {
             aiEnhancement=await aiProvider.enhanceCommander({workspaceId,jobId:job.id,route,command:safeText(payload.command,1000),run,state,
-              jobContext:Object.freeze({workspaceId,jobId:job.id,type:job.type,status:job.status,
-                workerId:job.worker_id === workerId ? workerId : null,attempt:job.attempts,leaseUntil:job.lease_until,createdAt:job.created_at})});
+              jobContext});
           } catch(error) {
             aiEnhancement={used:false,reason:safeCode(error),route};
             console.warn(JSON.stringify({event:'agent_ai_enhancement_failed',jobId:job.id,workspaceId,code:safeCode(error)}));
@@ -622,7 +654,11 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
     state ||= await store.get(workspaceId);
     const settings = state ? ensureAgentOps(state) : null;
     const aiSettings = state ? publicAiSettings(ensureAiEconomics(state)) : null;
-    const jobs = await store.listAgentJobs(workspaceId, 100);
+    const jobs = (await store.listAgentJobs(workspaceId, 100)).map(job => {
+      if (!questionJob(job.payload, job.idempotency_key)) return job;
+      const { payload, result, idempotency_key, ...summary } = job;
+      return summary;
+    });
     const usage = await store.agentOpsUsage(workspaceId, new Date().toISOString().slice(0,10));
     const now=new Date(), monthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1)).toISOString(), monthEnd=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString();
     let aiUsageMonth;
@@ -634,6 +670,7 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
 
   async function retry(workspaceId, jobId, actor) {
     const existing = await store.getAgentJob(workspaceId, jobId);
+    if (questionJob(existing?.payload, existing?.idempotency_key)) throw objectiveError('GENERAL_QUESTION_RETRY_DISABLED');
     if (existing?.type === 'objective_prepare') {
       const state = await store.get(workspaceId);
       const auth = typeof actor === 'object' ? actor : null;
@@ -746,7 +783,7 @@ export function createAgentOperations({ store, integrations, withWorkspaceLock, 
     return drainPromise;
   }
 
-  return { enqueue, enqueueObjectiveReview, objectiveReview, retry, configureWorkspace, tick, start, stop, drain, get status() { return Object.freeze({ ...status }); }, workspaceSnapshot, fleetSnapshot, workerId };
+  return { enqueue, enqueueQuestion, questionStatus, enqueueObjectiveReview, objectiveReview, retry, configureWorkspace, tick, start, stop, drain, get status() { return Object.freeze({ ...status }); }, workspaceSnapshot, fleetSnapshot, workerId };
 }
 
 function compactObjectiveRetry(job) { return { ...objectiveStatus(job), workspace_id: job.workspace_id }; }

@@ -2084,6 +2084,9 @@ class SupabaseStore {
     if (includeReport && row.type === 'objective_prepare' && row.status === 'succeeded') {
       validateObjectiveResult(row, row.result);
       result.result = row.result;
+    } else if (includeReport && row.type === 'agent_command' && row.status === 'succeeded' &&
+        row.payload?.schema === 'runvara-general-question/v1') {
+      result.result = { schema:row.result?.schema, ai:{used:row.result?.ai?.used}, sealedAnswer:row.result?.sealedAnswer };
     }
     return result;
   }

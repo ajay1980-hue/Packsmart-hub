@@ -4,6 +4,7 @@ import { deriveOperations, integrationMatrix, OPERATIONS_CALCULATION_VERSION } f
 import { normalizeApprovalRequest } from './operations.mjs';
 import { ensureControl } from './control.mjs';
 import { recordWork } from './events.mjs';
+import { planCommanderCommand } from './commander-routing.mjs';
 
 export const AUTONOMY_LEVELS = Object.freeze({ 0: 'Observe', 1: 'Recommend', 2: 'Prepare', 3: 'Auto within limits' });
 
@@ -24,29 +25,12 @@ export function defaultAgentSettings() {
 }
 
 export function routeCommand(command) {
-  const input = safeText(command, 1000).toLowerCase();
-  if (!input) throw Object.assign(new Error('Enter a command for the AI Team'), { status: 400, code: 'COMMAND_REQUIRED' });
-  const selected = new Set();
-  const matches = (pattern, agents) => { if (pattern.test(input)) agents.forEach(id => selected.add(id)); };
-  matches(/broken|health|failed|failure|error|warning|credential|login|system|integration|what.?s wrong/, ['health_watch']);
-  matches(/stock|inventory|reorder|need next week|running out/, ['stock']);
-  matches(/price|pricing|margin|underpriced|overpriced|competitor/, ['pricing']);
-  matches(/profit|money|revenue|vat|fee|cash|cost|wasted/, ['finance', 'pricing', 'sales']);
-  matches(/ebay|listing|promoted/, ['ebay']);
-  matches(/shopify|store|checkout|collection/, ['shopify']);
-  matches(/seo|google|ranking|keyword|index|backlink/, ['seo']);
-  matches(/market|campaign|social|advert|promotion/, ['marketing']);
-  matches(/customer|message|complaint|refund|delivery|damaged/, ['customer_service']);
-  matches(/sales|conversion|upsell|bundle|b2b|channel/, ['sales']);
-  matches(/supplier|purchase|order stock|lead time|moq/, ['supplier']);
-  matches(/operation|shipping|fulfil|fulfill|dispatch|automation|autopilot/, ['operations']);
-  matches(/risk|approval|compliance|security|spend|refund|publish|delete/, ['compliance']);
-  matches(/new product|product scout|worth selling|product gate/, ['product_scout', 'supplier', 'pricing', 'seo', 'ebay', 'finance']);
-  if (/sort packsmart|today.?s priorit|daily brief|check everything|full audit|business health/.test(input)) {
-    ['health_watch', 'finance', 'stock', 'pricing', 'shopify', 'ebay', 'sales'].forEach(id => selected.add(id));
-  }
-  if (!selected.size) ['health_watch', 'finance', 'stock', 'sales'].forEach(id => selected.add(id));
-  return [...selected];
+  return commanderPlan(command).agentIds;
+}
+
+function commanderPlan(command) {
+  if (!safeText(command, 1000)) throw Object.assign(new Error('Enter a command for the AI Team'), { status: 400, code: 'COMMAND_REQUIRED' });
+  return planCommanderCommand(command);
 }
 
 function connection(state, id, metrics) {
@@ -108,8 +92,21 @@ export function runSpecialist(agentId, state, options = {}) {
       return result(agentId, 'Warning', 'Live product discovery sources are NOT CONNECTED. Existing catalogue data can be scored, but no external opportunity is being claimed.', { sources: { trends: 'NOT CONNECTED', competitors: 'NOT CONNECTED', suppliers: metrics.supplierCount ? 'PARTIAL' : 'NOT CONNECTED' } }, 0.25, [{ code: 'SCOUT_SOURCES_NOT_CONNECTED', severity: 'WARNING' }]);
     case 'operations':
       return result(agentId, metrics.openOrders ? 'Warning' : 'Idle', metrics.openOrders === null ? 'Open-order evidence is unavailable.' : `${metrics.openOrders} retained open orders need operational review; ${metrics.last30d.unknownFulfillmentOrders} have unknown fulfilment status. Source-period coverage is unverified.`, { orders: metrics.customerServiceItems, exceptions: (state.exceptions || []).filter(item => ['open', 'acknowledged'].includes(item.status)).map(({ id, title, severity }) => ({ id, title, severity })) }, 0.8);
-    case 'compliance':
+    case 'compliance': {
+      const scope = options.commanderPlan;
+      if (scope?.customerData || scope?.spending || scope?.approvals) {
+        const findings = [];
+        const data = { externalWritesEnabled: false };
+        if (scope.approvals) {
+          data.approvalIds = (state.approvals || []).filter(item => item.status === 'pending').map(item => item.id);
+          findings.push(`${data.approvalIds.length} approvals are pending.`);
+        }
+        if (scope.spending) findings.push("Spending requires the workspace owner's approval. The available budget is unverified in this review.");
+        if (scope.customerData) findings.push('This review establishes no permission to disclose customer records.');
+        return result(agentId, data.approvalIds?.length ? 'Warning' : 'Idle', findings.join(' '), data, 1);
+      }
       return result(agentId, metrics.pendingApprovals ? 'Warning' : 'Idle', `${metrics.pendingApprovals} approvals are pending. Spending and risky external actions require the workspace owner's decision.`, { approvalIds: (state.approvals || []).filter(item => item.status === 'pending').map(item => item.id), externalWritesEnabled: false }, 1);
+    }
     default:
       return result(agentId, 'Failed', 'This specialist is not implemented.', {}, 0, [{ code: 'AGENT_NOT_IMPLEMENTED', severity: 'HIGH' }]);
   }
@@ -118,14 +115,26 @@ export function runSpecialist(agentId, state, options = {}) {
 export async function runCommander(state, command, options = {}) {
   ensureControl(state);
   const startedAt = nowIso(options.now);
-  const agentIds = routeCommand(command);
+  const plan = commanderPlan(command);
+  const agentIds = plan.agentIds;
   const settings = { ...defaultAgentSettings(), ...state.agentSettings };
   if (settings.commander?.enabled === false) throw Object.assign(new Error('Commander is disabled'), { status: 409, code: 'COMMANDER_DISABLED' });
-  const metrics = deriveOperations(state, options);
+  if (plan.answer != null) {
+    const id = options.runId || ('agent_run_' + crypto.randomUUID());
+    return {
+      id, command: safeText(command, 1000),
+      startedAt, completedAt: nowIso(), calculationVersion: OPERATIONS_CALCULATION_VERSION,
+      status: 'Completed', workStatus: 'COMPLETED', summary: plan.answer, resultKind: 'calculation',
+      localOnly: true, executedExternally: false, modelCalls: 0, approvalId: null,
+      priorities: [], urgentRisks: [], conflicts: [], results: [], routedAgents: [], decisionContext: [],
+      evidence: [{ type: 'local_calculation', id, detail: 'Fixed-point calculator v1 returned ' + plan.answer }]
+    };
+  }
+  const metrics = agentIds.length ? deriveOperations(state, options) : null;
   const specialistResults = await Promise.all(agentIds.map(async agentId => {
     if (settings[agentId]?.enabled === false) return { ...result(agentId, 'Warning', 'This specialist is disabled by workspace policy.', {}, 0), workStatus: 'BLOCKED' };
     try {
-      const output = await (options.specialist || runSpecialist)(agentId, state, { ...options, metrics });
+      const output = await (options.specialist || runSpecialist)(agentId, state, { ...options, metrics, commanderPlan: plan });
       return { ...output, autonomy: settings[agentId]?.autonomy ?? 1, workStatus: output.status === 'Failed' ? 'FAILED' : 'COMPLETED', evidence: [{ type: 'workspace_analysis', id: state.workspace.id, detail: `Analysis of recorded ${agentId} data; no external action executed.` }] };
     } catch (error) {
       return { ...result(agentId, 'Failed', 'Specialist analysis failed; review the recorded error code.', {}, 0, [{ code: 'SPECIALIST_FAILED', severity: 'HIGH' }]), workStatus: 'FAILED' };
@@ -133,12 +142,20 @@ export async function runCommander(state, command, options = {}) {
   }));
   const issues = specialistResults.flatMap(item => item.issues || []);
   const priorities = specialistResults.filter(item => item.status !== 'Idle' && item.autonomy > 0 && settings.commander.autonomy > 0).sort((a, b) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 5).map(item => ({ agentId: item.agentId, action: item.finding }));
-  const decisions = state.decisions.filter(item => item.status === 'active');
-  const conflicts = metrics.stockRiskItems.filter(item => metrics.lowMarginItems.some(row => row.sku === item.sku)).map(item => ({ sku: item.sku, agents: ['stock', 'pricing'], reason: 'Replenishment is suggested while recorded margins are below target.', resolution: 'Resolve margin and demand assumptions before approving a supplier order.' }));
+  const localOnly = plan.requestedTier === 'deterministic';
+  const decisions = !localOnly && agentIds.length ? state.decisions.filter(item => item.status === 'active') : [];
+  const conflicts = agentIds.includes('stock') && agentIds.includes('pricing')
+    ? metrics.stockRiskItems.filter(item => metrics.lowMarginItems.some(row => row.sku === item.sku)).map(item => ({ sku: item.sku, agents: ['stock', 'pricing'], reason: 'Replenishment is suggested while recorded margins are below target.', resolution: 'Resolve margin and demand assumptions before approving a supplier order.' }))
+    : [];
   let proposedType = null;
   if (/\b(place|buy|purchase|order)\b.*\b(stock|supplier|carton|pack|inventory)\b/i.test(command)) proposedType = 'supplier_order';
   if (/\b(issue|send|make|process)\b.*\brefund\b/i.test(command)) proposedType = 'refund';
-  if (/\b(spend|pay|buy|purchase)\b/i.test(command)) proposedType ||= 'spend_money';
+  // Only exempt a complete noun-only review. A second clause, amount or
+  // ambiguous action still follows the existing approval path.
+  const question = String(command).trim();
+  const spendReportOnly = /^(?:please\s+)?(?:(?:deep|full)\s+)?(?:review|audit|check|show|list|what (?:is|are))\s+(?:(?:me|of|the|our|my|monthly|current|total|ad)\s+)*spend(?:\s+(?:limits?|caps?|approvals?|reports?))?[?.!]*$/i.test(question)
+    || /^how much (?:money )?(?:did|can|could|may|should) (?:we|i) spend(?: (?:today|yesterday|(?:this|last) (?:week|month|year)))?[?.!]*$/i.test(question);
+  if (!spendReportOnly && /\b(spend|pay|buy|purchase)\b/i.test(command)) proposedType ||= 'spend_money';
   if (/\b(change|raise|reduce|set|increase|decrease)\b.*\bprice/i.test(command)) proposedType = 'major_price_change';
   if (/\bpublish\b/i.test(command)) proposedType = 'customer_facing_publish';
   if (/\b(send|email|message)\b.*\b(customer|supplier|complaint)\b/i.test(command)) proposedType = 'sensitive_communication';
@@ -154,7 +171,9 @@ export async function runCommander(state, command, options = {}) {
   const run = {
     id: options.runId || `agent_run_${crypto.randomUUID()}`, command: safeText(command, 1000), routedAgents: agentIds,
     startedAt, calculationVersion: OPERATIONS_CALCULATION_VERSION, completedAt: nowIso(), status: specialistResults.some(item => item.status === 'Failed') ? 'Warning' : 'Completed',
-    summary: specialistResults.map(item => item.finding).filter(Boolean).join(' '), priorities,
+    summary: agentIds.length ? specialistResults.map(item => item.finding).filter(Boolean).join(' ')
+      : 'Please name the subject for a business review, or use General question for other topics.', priorities,
+    ...(localOnly ? { localOnly: true } : {}),
     urgentRisks: issues.filter(item => ['HIGH', 'CRITICAL'].includes(item.severity)), results: specialistResults,
     workStatus, conflicts, decisionContext: decisions.map(({ id, title, content, revision }) => ({ id, title, content, revision })), approvalId: options.approvalId || null,
     executedExternally: false, resultKind: 'analysis', modelCalls: 0,

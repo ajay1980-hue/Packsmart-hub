@@ -56,6 +56,7 @@ test('control endpoints enforce tenant isolation, roles, revision review, CSRF a
   const approved = await request(owner, `/api/approvals/${approval.id}/decision`, 'POST', { decision: 'approved', revision: 2 });
   assert.equal(approved.status, 200); assert.equal(approved.body.approval.workStatus, 'BLOCKED'); assert.equal(approved.body.executedExternally, false);
   assert.equal((await request(owner, `/api/approvals/${approval.id}/decision`, 'POST', { decision: 'rejected', revision: 2 })).status, 409);
+  assert.equal((await request(owner, '/api/agents/command', 'POST', { command: '2+2'.padEnd(1000) + 'and buy stock' })).status, 400);
   assert.equal((await request(owner, '/api/agents/commander/settings', 'PUT', { autonomy: 2, enabled: false })).status, 200);
   assert.equal((await request(owner, '/api/agents/command', 'POST', { command: 'Check stock' })).status, 409);
   assert.equal((await request(owner, '/api/control')).body.workRecords[0].status, 'BLOCKED');

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { planCommanderCommand } from './commander-routing.mjs';
 
 export const AI_PRICING_UPDATED_AT = '2026-09-27';
 export const AI_MODEL_CATALOG = Object.freeze({
@@ -69,7 +70,8 @@ export function configureAiEconomics(state, input, actor='system') {
 
 function requestedTier(jobType,payload={}) {
   if (['connection_sync','connection_doctor'].includes(jobType)) return 'deterministic';
-  if (jobType === 'marketing_plan') return 'economy';
+  if (jobType === 'marketing_plan' || jobType === 'general_question') return 'economy';
+  if (jobType === 'agent_command') return planCommanderCommand(payload.command).requestedTier;
   const command=String(payload.command||'').toLowerCase();
   if (/full audit|strategy|forecast|complex|deep|everything|business health/.test(command)) return 'quality';
   return 'balanced';

@@ -1,0 +1,24 @@
+#commander-questions { min-width: 0; border-top: 1px solid var(--line-bright); padding-top: 1rem; }
+#owner-brain[hidden] { display: none; }
+#owner-brain summary { overflow-wrap: anywhere; }
+#owner-brain summary .tag { white-space: normal; }
+#owner-brain button { min-height: 44px; }
+#owner-brain output:not(:empty) { border-left: 3px solid var(--gold-light); padding: .4rem 1rem; }
+#owner-brain summary, #commander-questions summary { color: var(--gold-light); cursor: pointer; font-weight: 700; }
+#owner-brain .tag, #commander-questions .tag { margin-left: .4rem; }
+#owner-brain .question-content, #commander-questions .question-content { display: grid; grid-template-columns: minmax(0,1fr); gap: .65rem; margin-top: 1rem; }
+#owner-brain textarea, #commander-questions textarea { display: block; width: 100%; min-width: 0; resize: vertical; font-size: 16px; }
+#owner-brain button, #commander-questions button { justify-self: start; }
+#owner-brain output, #commander-questions output { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+#commander-questions output:empty, #commander-questions[hidden], #commander-questions [hidden] { display: none; }
+#commander-questions [data-handoff] textarea { margin-top: .5rem; color: var(--silver); field-sizing: content; min-height: 5.5rem; max-height: 18rem; }
+#commander-questions [data-handoff] { padding: 1rem; border: 1px solid var(--line-bright); border-radius: 14px; min-width: 0; }
+#commander-questions [data-handoff] label { color: var(--gold-light); font-weight: 700; }
+#commander-questions [data-handoff] p { font-size: .88rem; line-height: 1.5; margin: .5rem 0 0; }
+#commander-questions [data-handoff] p:empty { display: none; }
+#commander-questions .question-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+#commander-questions .question-actions > :not([hidden]) { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: .6rem .9rem; font-size: .9rem; }
+#commander-questions .question-actions a { color: var(--gold-light); text-decoration: underline; text-underline-offset: .17em; }
+@media (max-width: 540px) {
+  #commander-questions .question-actions > * { flex: 1 1 100%; }
+}

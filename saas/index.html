@@ -8,6 +8,7 @@
   <title>Runvara — Business Command Centre</title>
   <link rel="icon" href="/favicon.svg?v=6.15.2" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css?v=6.15.2-command-pulse-v1">
+  <link rel="stylesheet" href="/commander-questions.css?v=1">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -106,6 +107,17 @@
         </article>
         <article id="attention-queue" class="card attention-queue" aria-live="polite"></article>
         </div>
+
+        <details id="owner-brain" class="card" hidden>
+          <summary>Runvara Brain <span class="tag neutral">On this device</span></summary>
+          <div class="question-content">
+            <label for="owner-brain-input">What would you like to work out?</label>
+            <p id="owner-brain-help" class="console-help">Try “30% of £40” or “margin cost £6 sell £10”. General questions need a device with built-in AI. This panel can’t read your records or change anything in your business.</p>
+            <textarea id="owner-brain-input" rows="2" maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="owner-brain-help" placeholder="30% of £40"></textarea>
+            <button id="owner-brain-ask" type="button" data-ask class="primary">Ask on this device</button>
+            <output for="owner-brain-input" aria-live="polite"></output>
+          </div>
+        </details>
 
         <section class="command-pulse" aria-labelledby="command-pulse-title">
           <header class="pulse-heading">
@@ -367,6 +379,34 @@
           <dl class="command-signals"><div><dt>Specialist team</dt><dd id="commander-team-size">—</dd></div><div><dt>Autonomy</dt><dd id="commander-autonomy">—</dd></div><div><dt>Last run</dt><dd id="commander-last-run">—</dd></div></dl>
           <form id="commander-form" class="command-form"><label for="commander-input">Command input</label><div class="command-console"><div class="command-field"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 6 6-6 6m9 0h5"/></svg><input id="commander-input" name="command" maxlength="1000" placeholder="Ask Runvara what needs attention…" required aria-describedby="commander-input-help"></div><button class="primary" type="submit">Send to team</button></div><p id="commander-input-help" class="console-help">Your command is analysed using this workspace’s recorded data and policies.</p><p id="commander-error" class="form-error" role="alert"></p></form>
           <div id="commander-result" class="commander-result hidden" role="region" aria-label="Commander brief" aria-live="polite"></div>
+          <details id="commander-questions" hidden>
+            <summary>General question <span class="tag neutral">Device first</span></summary>
+            <div class="question-content">
+              <label for="general-question">What would you like to know?</label>
+              <p class="console-help" id="question-help">Try “30% of £40” or ask a general question. If this device can’t answer, you can choose to continue in ChatGPT. Leave out private details.</p>
+              <textarea id="general-question" rows="2" maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="question-help" placeholder="How does a gearbox work?"></textarea>
+              <button data-ask class="primary" type="button">Ask on this device</button>
+              <output for="general-question" aria-live="polite"></output>
+              <div data-cloud hidden>
+                <p id="question-cost" class="console-help">Runvara sends your question to OpenAI without workspace records. This may use API credit. Remove private details first.</p>
+                <div class="question-actions">
+                  <button type="button" class="primary" data-ask-cloud aria-describedby="question-cost">Ask Runvara</button>
+                </div>
+              </div>
+              <div data-handoff hidden>
+                <label for="question-copy">Continue in ChatGPT</label>
+                <p class="console-help" id="question-review">Check the text for private details. Edit your question above to change it.</p>
+                <textarea id="question-copy" rows="5" aria-describedby="question-review" autocomplete="off" spellcheck="false" readonly></textarea>
+                <p data-instructions class="console-help"></p>
+                <div class="question-actions">
+                  <button type="button" class="primary" data-share hidden>Share prompt</button>
+                  <button type="button" class="secondary" data-copy>Copy prompt</button>
+                  <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open ChatGPT ↗</a>
+                </div>
+                <p data-feedback role="status" aria-live="polite" aria-atomic="true"></p>
+              </div>
+            </div>
+          </details>
         </article>
         <details class="card business-objectives-panel">
           <summary>Business objectives and planning limits</summary>
@@ -702,6 +742,8 @@
     </div>
   </dialog>
   <script src="/presentation.js?v=6.15.2"></script>
+  <script type="module" src="/commander-calculator.mjs?v=2"></script>
+  <script src="/commander-questions.js?v=4"></script>
   <script src="/connections-ui.js?v=6.15.2"></script>
   <script src="/parcel2go-entry-ui.js?v=1"></script>
   <script src="/parcel2go-quote-ui.js?v=1"></script>
@@ -715,6 +757,6 @@
   <script src="/maintenance-approval-ui.js?v=pilot-v1"></script>
   <script src="/maintenance-creative-ui.js?v=creative-pilot-v1"></script>
   <script src="/creative-allowance-ui.js?v=allowance-v1"></script>
-  <script src="/app.js?v=6.15.2-command-pulse-v1"></script>
+  <script src="/app.js?v=6.15.2-brain-v1"></script>
 </body>
 </html>

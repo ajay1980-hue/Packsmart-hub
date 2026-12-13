@@ -30,6 +30,30 @@ async function fixture(t, options = {}) {
   return { store, ops };
 }
 
+test('local Commander jobs bypass the provider even when an older queue entry retains a paid route', async t => {
+  let calls = 0;
+  const {store,ops} = await fixture(t, { aiProvider: { enhanceCommander() { calls++; throw new Error('unexpected'); } } });
+  await ops.configureWorkspace('alpha', { routingMode: 'quality' });
+  await assert.rejects(ops.enqueue('alpha', {type:'agent_command', payload:{command:'2+2'.padEnd(1000) + 'and buy stock'}}), {code:'COMMAND_TOO_LONG'});
+  for (const [command, legacy] of [['Stock status',false], ['What is 30% of £40?',true]]) {
+    const job = await ops.enqueue('alpha', {type:'agent_command',payload:{command}});
+    assert.equal(job.ai_tier, 'deterministic');
+    const original = store.claimAgentJobs.bind(store);
+    if (legacy) store.claimAgentJobs = async (...args) => (await original(...args)).map(row => ({
+      ...row, ai_tier:'quality', ai_provider:'openai', ai_model:'gpt-5.6-sol'
+    }));
+    await ops.tick();
+    const done = await store.getAgentJob('alpha',job.id);
+    assert.equal(done.status, 'succeeded');
+    assert.equal(done.result.ai.used, false);
+    assert.equal(done.result.ai.tier, legacy ? 'quality' : 'deterministic');
+    assert.equal(done.result.ai.effects.submissionAttempts, 0);
+    assert.equal(done.result.ai.reason, 'LOCAL_ANALYSIS');
+    if (legacy) assert.equal((await store.get('alpha')).agentRuns[0].summary, '£12');
+  }
+  assert.equal(calls, 0);
+});
+
 test('worker identity includes the actual numeric process ID and a distinct UUID', async t => {
   const first = (await fixture(t)).ops, second = (await fixture(t)).ops;
   const match = /^agent_worker_([1-9][0-9]*)_([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.exec(first.workerId);
@@ -54,6 +78,48 @@ test('agent operations queue is tenant scoped, idempotent and rejects unsafe job
   assert.equal(claimed.filter(job=>job.workspace_id==='alpha').length,1,'one job per workspace is claimed per pass for fair tenant scheduling');
   assert.equal(claimed.filter(job=>job.workspace_id==='beta').length,1);
   assert.ok([first.id,a2.id].includes(claimed.find(job=>job.workspace_id==='alpha').id));
+});
+
+test('equivalent approval questions persist the same Commander model within each workspace plan', async t => {
+  const { store, ops } = await fixture(t);
+  const beta = await store.get('beta');
+  beta.subscription.plan = 'growth';
+  await store.save('beta', beta);
+
+  for (const [workspaceId, model, tier] of [
+    ['alpha', 'gpt-5.6-sol', 'quality'],
+    ['beta', 'gpt-5.6-terra', 'balanced']
+  ]) {
+    for (const command of ['Review pending approvals', 'Do a deep review of pending approvals', 'Full audit of pending approvals']) {
+      const queued = await ops.enqueue(workspaceId, { type: 'agent_command', payload: { command } });
+      const stored = await store.getAgentJob(workspaceId, queued.id);
+      assert.equal(stored.ai_model, model, command);
+      assert.equal(stored.ai_tier, tier, command);
+    }
+  }
+});
+
+test('retry and worker execution retain the queued model after a Commander routing mode change', async t => {
+  const { store, ops } = await fixture(t);
+  const input = { type: 'agent_command', payload: { command: 'Review pending approvals' } };
+  await ops.configureWorkspace('alpha', { routingMode: 'economy' });
+  const queued = await ops.enqueue('alpha', input);
+  assert.equal(queued.ai_tier, 'economy');
+  const [claim] = await store.claimAgentJobs('worker-fixture', 1, 300);
+  assert.equal(claim.id, queued.id);
+  await store.finishAgentJob(claim, { status: 'dead_letter', errorCode: 'TEST_FAILURE', completedAt: new Date().toISOString() });
+
+  await ops.configureWorkspace('alpha', { routingMode: 'balanced' });
+  const retried = await ops.retry('alpha', queued.id, 'alpha-owner');
+  assert.equal(retried.ai_model, 'gpt-5.6-luna');
+  assert.equal(retried.ai_tier, 'economy');
+  await ops.tick();
+  const completed = await store.getAgentJob('alpha', queued.id);
+  assert.equal(completed.status, 'succeeded');
+  assert.equal(completed.result.ai.model, 'gpt-5.6-luna');
+  assert.equal(completed.result.ai.tier, 'economy');
+  const fresh = await ops.enqueue('alpha', input);
+  assert.equal(fresh.ai_tier, 'quality');
 });
 
 test('agent worker executes safe analysis with no external writes and records bounded usage', async t => {

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { localAnswer, allowedGeneralQuestion } from '../lib/commander-calculator.mjs';
+import { webcrypto } from 'node:crypto';
 import { createPacksmartServer } from '../server.mjs';
 import { seedWorkspaceState } from '../lib/store.mjs';
 import { upsertBusinessObjective } from '../lib/business-objectives.mjs';
@@ -40,6 +42,10 @@ test('cockpit renders authenticated controls and submits real persisted workflow
   const dom = new JSDOM(await fs.readFile(new URL('../../index.html', import.meta.url), 'utf8'), { url: base, runScripts: 'outside-only', virtualConsole: console, pretendToBeVisual: true });
   t.after(async () => { dom.window.close(); await new Promise(resolve => server.close(resolve)); await fs.rm(directory, { recursive: true, force: true }); });
   const { window } = dom, document = window.document;
+  window.RunvaraCalculate = localAnswer;
+  window.RunvaraAllowQuestion = allowedGeneralQuestion;
+  window.TextEncoder = TextEncoder;
+  Object.defineProperty(window, 'crypto', { value: webcrypto });
   window.Headers = Headers; window.AbortController = AbortController; window.scrollTo = () => {}; window.HTMLElement.prototype.scrollIntoView = () => {};
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
@@ -55,7 +61,7 @@ test('cockpit renders authenticated controls and submits real persisted workflow
   };
   // Match index.html's dependency order: approval cards share the real
   // Connection Centre display parser, including its unavailable-source guards.
-  for (const file of ['presentation.js', 'connections-ui.js', 'control-ui.js', 'approval-request-ui.js', 'app.js']) window.eval(await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8'));
+  for (const file of ['presentation.js', 'commander-questions.js', 'connections-ui.js', 'control-ui.js', 'approval-request-ui.js', 'app.js']) window.eval(await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8'));
   await until(() => !document.querySelector('#app-shell').classList.contains('hidden'));
   assert.equal(document.querySelector('#kpi-margin').textContent, '40.0%');
   assert.match(document.querySelector('#kpi-margin-coverage').textContent, /1 of 3 catalogue variants · unweighted/);
@@ -248,6 +254,35 @@ test('cockpit renders authenticated controls and submits real persisted workflow
     assert.equal(recorded.products.length, 1);
     assert.equal(run.executedExternally, false);
     assert.equal(result.querySelector('[onerror]'), null);
+    const panel = document.getElementById('commander-questions');
+    assert.equal(panel.hidden, false);
+    const oldCalls = calls.length;
+    panel.open = true;
+    panel.querySelector('textarea').value = '30% of £40';
+    panel.querySelector('button').click();
+    assert.match(panel.querySelector('output').textContent, /£12/);
+    const handoffs = [];
+    window.isSecureContext = true;
+    window.navigator.share = async data => { handoffs.push({ ...data }); };
+    panel.querySelector('#general-question').value = 'How does a gearbox work?';
+    panel.querySelector('[data-ask]').click();
+    const reviewed = panel.querySelector('#question-copy').value;
+    assert.equal(panel.querySelector('[data-cloud]').hidden, true, 'the usual bootstrap keeps provider questions off');
+    assert.match(reviewed, /gearbox/);
+    assert.doesNotMatch(reviewed, /ui-test|SKU-1|KNOWN-MARGIN|example\.test/);
+    assert.deepEqual(handoffs, []);
+    panel.querySelector('[data-share]').click();
+    await until(() => !panel.querySelector('[data-share]').disabled);
+    assert.deepEqual(handoffs, [{text: reviewed}]);
+    assert.equal(calls.length, oldCalls);
+    assert.equal((await server.packsmart.store.get('ui-test')).agentRuns[0].id, run.id);
+    await submit('950 g in kg');
+    assert.equal(panel.querySelector('textarea').value, '');
+    assert.equal(panel.querySelector('#question-copy').value, '');
+    assert.equal(result.querySelector('.brief-result-summary').textContent, '0.95 kg');
+    const calculation = (await server.packsmart.store.get('ui-test')).agentRuns[0];
+    assert.equal(calculation.evidence[0].type, 'local_calculation');
+    assert.equal(calculation.evidence[0].id, calculation.id);
     await submit('Change prices for all products');
     recorded = await server.packsmart.store.get('ui-test'); run = recorded.agentRuns[0];
     assert.equal(result.querySelector('.brief-result-heading .tag').textContent, 'REQUIRES APPROVAL');
@@ -261,11 +296,61 @@ test('cockpit renders authenticated controls and submits real persisted workflow
     const runCount = recorded.agentRuns.length;
     await submit('Check pricing');
     assert.match(document.getElementById('commander-error').textContent, /disabled/i);
+    assert.equal(panel.hidden, true);
     assert.equal(input.value, 'Check pricing', 'a failed command remains available to retry');
     assert.equal((await server.packsmart.store.get('ui-test')).agentRuns.length, runCount);
     assert.deepEqual(errors, []);
   });
   const bootstrap = await (await window.fetch('/api/bootstrap')).json();
+  await t.test('owner questions require an explicit bootstrap flag and use the signed-in request helper', async () => {
+    const isolated = new JSDOM(await fs.readFile(new URL('../../index.html', import.meta.url), 'utf8'),
+      { url: 'https://ui.example.test', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = isolated.window, requests = [];
+    const data = structuredClone(bootstrap);
+    data.generalQuestionsEnabled = true;
+    data.aiTeam.find(row => row.id === 'commander').enabled = true;
+    const session = { user: data.user, workspace: data.workspace, csrf: data.csrf, expiresAt: new Date(Date.now() + 60000).toISOString() };
+    const jobId = 'job_13c05c16-9b51-4d54-8495-60bf574a7fbd';
+    try {
+      w.isSecureContext = true;
+      w.RunvaraCalculate = localAnswer;
+      w.RunvaraAllowQuestion = allowedGeneralQuestion;
+      Object.defineProperty(w, 'crypto', { value: webcrypto });
+      w.TextEncoder = TextEncoder;
+      w.Headers = Headers; w.AbortController = AbortController; w.scrollTo = () => {};
+      w.HTMLElement.prototype.scrollIntoView = () => {};
+      w.RunvaraControl = { init() {}, render() {}, evidence() { return ''; }, history() { return ''; } };
+      w.fetch = async (route, options) => {
+        if (route === '/api/auth/session') return Response.json(session);
+        if (route === '/api/bootstrap') return Response.json(data);
+        requests.push({route, options});
+        if (route === '/api/agents/questions') return Response.json({ jobId, status:'answered' });
+        if (route === '/api/agents/questions/' + jobId) return Response.json({ jobId, status:'answered', answer:'Synthetic answer' });
+        return Response.json({}, {status:404});
+      };
+      for (const file of ['presentation.js','commander-questions.js','connections-ui.js','approval-request-ui.js','app.js']) {
+        w.eval(await fs.readFile(new URL('../../' + file, import.meta.url), 'utf8'));
+      }
+      await until(() => !w.document.querySelector('#app-shell').classList.contains('hidden'));
+      w.document.querySelector('#main-nav [data-view=ai-team]').click();
+      const panel = w.document.querySelector('#commander-questions');
+      panel.open = true;
+      panel.querySelector('#general-question').value = 'How does a gearbox work?';
+      panel.querySelector('[data-ask]').click();
+      assert.equal(panel.querySelector('[data-cloud]').hidden, false);
+      assert.equal(requests.length, 0);
+      panel.querySelector('[data-ask-cloud]').click();
+      await until(() => panel.querySelector('output').textContent.includes('Synthetic answer'));
+      assert.deepEqual(requests.map(r => r.route), ['/api/agents/questions','/api/agents/questions/' + jobId]);
+      assert.ok(session.csrf);
+      assert.equal(requests[0].options.headers.get('X-CSRF-Token'),session.csrf);
+      assert.equal(requests[0].options.credentials,'same-origin');
+      assert.equal(requests[0].options.cache,'no-store');
+      assert.doesNotMatch(requests[0].options.body,/ui-test|SKU-1|KNOWN-MARGIN|example\.test/);
+      w.document.querySelector('#main-nav [data-view=overview]').click();
+      assert.equal(panel.querySelector('output').textContent,'');
+    } finally { isolated.window.close(); }
+  });
   for (const scenario of [
     { name: 'legacy positive, negative, zero and null scalars cannot revive financial charts', values: [250, -50, 0, null] },
     { name: 'channel evidence treats no channels as unavailable', values: [] },
