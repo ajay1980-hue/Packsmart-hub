@@ -4,6 +4,7 @@ import { futureAllowancePolicy } from './future-allowance.mjs';
 
 export const OPERATOR_BRIEF_ADAPTER = 'openai-responses';
 export const OPERATOR_BRIEF_SHAPE = 'operator-brief:v1';
+export const GENERAL_QUESTION_SHAPE = 'general-question:v1';
 export const OPERATOR_BRIEF_ENDPOINT = 'https://api.openai.com/v1/responses';
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const plain = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -31,11 +32,16 @@ export function validBriefJob(job, workspaceId, jobId, now) {
 // accepted from a browser estimate. It explicitly covers every billable input
 // token, including framing/hidden overhead, for this exact request shape. The
 // entire verified ceiling is reserved even when a particular prompt is shorter.
-export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, endpoint, now }) {
+export const operatorBriefPolicy = input => responsesPolicy(input, OPERATOR_BRIEF_SHAPE);
+export const generalQuestionPolicy = input => responsesPolicy(input, GENERAL_QUESTION_SHAPE);
+
+function responsesPolicy({ state, workspaceId, model, outputTokens, endpoint, now }, shape) {
   if (state?.workspace?.id !== workspaceId || typeof workspaceId !== 'string' || !ID.test(workspaceId)) return fail('AI_WORKSPACE_CONTEXT_INVALID');
   if (endpoint !== OPERATOR_BRIEF_ENDPOINT) return fail('AI_ENDPOINT_UNVERIFIED');
   const governance = state?.aiEconomics?.governance;
   if (!plain(governance) || governance.version !== 1 || governance.enabled !== true || governance.currency !== 'USD') return fail('AI_GOVERNANCE_NOT_CONFIGURED');
+  const question = shape === GENERAL_QUESTION_SHAPE;
+  if (question && Object.hasOwn(governance, 'futureAllowance')) return fail('AI_QUESTION_ALLOWANCE_UNSUPPORTED');
   const future = futureAllowancePolicy(governance, now);
   if (!future.allowed) return fail(future.reason);
   const provider = governance.providers?.openai, adapter = provider?.adapters?.[OPERATOR_BRIEF_ADAPTER];
@@ -46,10 +52,10 @@ export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, e
   // never a timestamp synthesized from deployment, this job or local startup.
   if (!integer(adapter.atomicUsageCutoverAt) || adapter.atomicUsageCutoverAt > now
     || !integer(governance.accountingStartAt) || governance.accountingStartAt > now) return fail('AI_ACCOUNTING_CUTOVER_UNVERIFIED');
-  const proof = adapter.models?.[model];
+  const proof = (question ? adapter.generalQuestionModels : adapter.models)?.[model];
   if (!plain(proof) || proof.verified !== true || proof.allBillableInputTokensCovered !== true
     || proof.outputLimitCoversAllBillableOutput !== true
-    || proof.requestShape !== OPERATOR_BRIEF_SHAPE || proof.endpoint !== endpoint
+    || proof.requestShape !== shape || proof.endpoint !== endpoint
     || !integer(proof.maxBillableInputTokens, PROVIDER_ROUTING_LIMITS.inputTokensPerRequest, 1)
     || !integer(proof.maxBillableOutputTokens, PROVIDER_ROUTING_LIMITS.outputTokensPerRequest, 1)
     || !['reported', 'not_applicable'].includes(proof.cacheWriteMode)) return fail('AI_TOKEN_BOUND_UNVERIFIED');
@@ -74,7 +80,28 @@ export function operatorBriefPolicy({ state, workspaceId, model, outputTokens, e
     'cacheWriteMicrosPerMillionTokens', 'outputMicrosPerMillionTokens', 'requestMicros'].map(key => [key, price[key]]));
   const limitKeys = ['maxRequests', 'maxInputTokens', 'maxOutputTokens', 'maxTotalTokens', 'maxCostMicros'];
   const limits = value => Object.fromEntries(limitKeys.map(key => [key, value?.[key] ?? null]));
+  let questionCostMicros;
+  if (question) {
+    // Require explicit caps for this pilot. Check a single worst-case request
+    // against both scopes. Only the atomic RPC can admit it against actual use.
+    const monthly = state.aiEconomics.monthlyCostLimitUsd;
+    const scopes = [governance.tenantLimits, provider.limits];
+    if (!Number.isFinite(monthly) || monthly <= 0 || monthly > 1000000
+      || scopes.some(scope => !plain(scope) || !limitKeys.every(key => integer(scope[key], Number.MAX_SAFE_INTEGER, 1)))) {
+      return fail('AI_POLICY_LIMIT_INVALID');
+    }
+    const charge = (count, rate) => (BigInt(count) * BigInt(rate) + 999999n) / 1000000n;
+    const input = proof.maxBillableInputTokens;
+    const cost = charge(input, Math.max(price.inputMicrosPerMillionTokens, price.cachedInputMicrosPerMillionTokens,
+      price.cacheWriteMicrosPerMillionTokens)) + charge(outputTokens, price.outputMicrosPerMillionTokens) + BigInt(price.requestMicros);
+    if (cost > Math.floor(monthly * 1000000) || scopes.some(scope => scope.maxInputTokens < input
+      || scope.maxOutputTokens < outputTokens || scope.maxTotalTokens < input + outputTokens || scope.maxCostMicros < cost)) {
+      return fail('AI_BUDGET_EXCEEDED');
+    }
+    questionCostMicros = Number(cost);
+  }
   return Object.freeze({ allowed: true, inputTokenBound: proof.maxBillableInputTokens, outputTokenBound: outputTokens,
+    ...(question ? { questionCostMicros } : {}),
     ...(future.policy ? { futureAllowance: future.policy } : {}),
     pricingVersion: price.version, cacheWriteMode: proof.cacheWriteMode,
     jobNotBefore: Math.max(adapter.atomicUsageCutoverAt, governance.accountingStartAt),

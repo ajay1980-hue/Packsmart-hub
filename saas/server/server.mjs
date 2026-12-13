@@ -49,6 +49,8 @@ import {
 import { addAudit, createStore, getOrSeed, seedWorkspaceState } from './lib/store.mjs';
 import { briefHistoryList, briefHistoryIntegrity } from './lib/brief-history.mjs';
 import { AGENT_DEFINITIONS, AUTONOMY_LEVELS, agentTeamSnapshot, recordAgentRun, runCommander } from './lib/agents.mjs';
+import { questionReady } from './lib/general-question.mjs';
+import { checkCommandLength } from './lib/commander-routing.mjs';
 import { configureAutopilot, controlSnapshot, detectExceptions, detectOpportunities, ensureControl, governedApproval, modifyApproval, putDecision, requestOpportunityApproval, setExceptionStatus } from './lib/control.mjs';
 import { recordWork } from './lib/events.mjs';
 import { createOrderRecoveryRunner, orderRecoveryActor, publicOrderRecoveryObservation } from './lib/shopify-order-recovery-run.mjs';
@@ -128,6 +130,8 @@ const STATIC_FILES = new Map([
   ['/', ['saas/index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['saas/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['saas/app.js', 'text/javascript; charset=utf-8']],
+  ['/commander-questions.js', ['saas/commander-questions.js', 'text/javascript; charset=utf-8']],
+  ['/commander-calculator.mjs', ['saas/server/lib/commander-calculator.mjs', 'text/javascript; charset=utf-8']],
   ['/shopify-runtime-renewal-ui.js', ['saas/shopify-runtime-renewal-ui.js', 'text/javascript; charset=utf-8']],
   ['/approval-request-ui.js', ['saas/approval-request-ui.js', 'text/javascript; charset=utf-8']],
   ['/maintenance-approval-ui.js', ['saas/maintenance-approval-ui.js', 'text/javascript; charset=utf-8']],
@@ -143,6 +147,7 @@ const STATIC_FILES = new Map([
   ['/parcel2go-quote-ui.js', ['saas/parcel2go-quote-ui.js', 'text/javascript; charset=utf-8']],
   ['/meta-production-ui.js', ['saas/meta-production-ui.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['saas/styles.css', 'text/css; charset=utf-8']],
+  ['/commander-questions.css', ['saas/commander-questions.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['saas/favicon.svg', 'image/svg+xml']]
 ]);
 
@@ -537,7 +542,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const notModified = matchesStaticEtag(ifNoneMatch, etag);
       const csp = "default-src 'self'; connect-src 'self'; img-src 'self' https://cdn.shopify.com data:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
       const privateEntryAsset=['/parcel2go-live-setup.html','/parcel2go-live-setup-ui.js','/parcel2go-entry-preflight.html','/parcel2go-entry-preflight-ui.js','/parcel2go-live-entry.html','/parcel2go-live-entry-ui.js'].includes(pathname);
-      const cacheControl = privateEntryAsset ? 'no-store' : ['/','/index.html','/app.js','/presentation.js','/control-ui.js','/outcomes-ui.js','/activity-ui.js','/brief-history-ui.js','/connections-ui.js'].includes(pathname) ? 'no-cache' : 'public, max-age=300';
+      const cacheControl = privateEntryAsset ? 'no-store' : ['/','/index.html','/app.js','/commander-questions.js','/commander-calculator.mjs','/presentation.js','/control-ui.js','/outcomes-ui.js','/activity-ui.js','/brief-history-ui.js','/connections-ui.js'].includes(pathname) ? 'no-cache' : 'public, max-age=300';
       res.writeHead(notModified ? 304 : 200, {
         ...headers(contentType, cacheControl),
         ETag: etag,
@@ -678,6 +683,8 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       version: VERSION,
       workspace: state.workspace,
       user: publicUser(user),
+      ...(!startupPolicy.quiet && user.role === 'owner' && !user.passwordChangeRequired &&
+        questionReady(state, state.workspace.id, env, aiProvider) ? {generalQuestionsEnabled:true} : {}),
       launchAdmin: state.workspace.id === CUSTOMER_ZERO_WORKSPACE && user.role === 'owner' && normalizeEmail(user.email) === normalizeEmail(env.PACKSMART_ADMIN_EMAIL || 'sales@packsmartsolutions.com'),
       csrf,
       products: state.products || [],
@@ -888,7 +895,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
     const user = state.users[0];
     const token = createSessionToken({ userId: user.id, workspaceId, email, role: 'owner', sessionVersion: 1 }, env.SESSION_SECRET);
     const session = verifySessionToken(token, env.SESSION_SECRET);
-    send(res, 201, { workspace: state.workspace, user: publicUser(user), csrf: session.csrf }, {
+    send(res, 201, { workspace: state.workspace, user: publicUser(user), csrf: session.csrf, expiresAt:new Date(session.exp * 1000).toISOString() }, {
       'Set-Cookie': sessionCookie(token, { secure: secureCookies })
     });
   }
@@ -1444,7 +1451,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             activityReadLimiter.fail(activityScope);
           }
         }
-        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
+        const auth = await authenticate(req, res, { runtimeOwner: runtimeRenewalRoute, readBudget: readinessRead, exactSnapshot: runtimeRenewalRoute || parcel2goQuoteRoute || parcel2goEntryRoute || shopifyTokenRoute || shopifyDiagnosticRoute || catalogueRoute || (startupPolicy.quietOwnerWorkspace && pathname === '/api/bootstrap') || creativePilotRoute || pilotRoute || ['/api/maintenance/commerce', '/api/actions', '/api/actions/reconcile'].includes(pathname), identityOnly: productReadinessRoute || pathname.startsWith('/api/agents/questions') || pathname.startsWith('/api/objective-content/') || pathname === '/api/activity' || pathname.startsWith('/api/business-outcomes') || (req.method === 'POST' && /^\/api\/connection-writes\/[a-z0-9_-]+\/execute$/i.test(pathname)) || (req.method === 'GET' && /^\/api\/automation-runs\/[^/]+\/archive$/.test(pathname)) || pathname === '/api/auth/session' || (req.method === 'GET' && /^\/api\/connections\/shopify\/content-requests\/[A-Za-z0-9_-]{16,100}$/.test(pathname)) || (req.method === 'GET' && pathname === '/api/operator/provider-usage') || (req.method === 'POST' && pathname === '/api/business-objectives/reviews') || (req.method === 'GET' && /^\/api\/business-objectives\/reviews\/job_[A-Za-z0-9_-]{1,100}$/.test(pathname)) });
         if (!auth) return;
         const workspaceReadCompletedAt = new Date().toISOString();
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertCsrf(req, auth.session, publicUrl);
@@ -1799,7 +1806,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             sessionVersion: result.sessionVersion
           }, env.SESSION_SECRET);
           const session = verifySessionToken(token, env.SESSION_SECRET);
-          send(res, 200, { user: publicUser(result), csrf: session.csrf }, {
+          send(res, 200, { workspace:auth.state.workspace, user: publicUser(result), csrf: session.csrf, expiresAt:new Date(session.exp * 1000).toISOString() }, {
             'Set-Cookie': sessionCookie(token, { secure: secureCookies })
           });
           return;
@@ -2561,12 +2568,38 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
           return;
         }
 
+        const questionJob = pathname.match(/^\/api\/agents\/questions\/(job_[a-f0-9-]{36})$/);
+        if (pathname === '/api/agents/questions' || questionJob) {
+          requireApprover(auth);
+          if (auth.session.role !== 'owner' || startupPolicy.quiet || draining || env.RUNVARA_GENERAL_QUESTIONS_ENABLED !== 'true')
+            throw Object.assign(new Error('General questions unavailable'), {status:409,code:'GENERAL_QUESTION_UNAVAILABLE'});
+          if (url.search || req.method !== (questionJob ? 'GET' : 'POST'))
+            throw Object.assign(new Error('Invalid question request'), {status:400,code:'GENERAL_QUESTION_INVALID'});
+          const identity = {actorId:auth.user.id, sessionVersion:auth.session.sessionVersion,
+            expiresAt:auth.session.exp * 1000, login:crypto.createHash('sha256').update(auth.session.jti).digest('hex')};
+          if (questionJob) {
+            const reply = await agentOps.questionStatus(auth.session.workspaceId, questionJob[1], identity);
+            const current = await authenticate(req, res, {identityOnly:true});
+            if (!current) return;
+            requireApprover(current);
+            send(res, 200, reply, {'Cache-Control':'no-store'});
+          } else {
+            const rate = commandLimiter.check(rateKey);
+            if (!rate.allowed) throw Object.assign(new Error('Command limit reached'), {status:429,code:'COMMAND_RATE_LIMITED'});
+            commandLimiter.fail(rateKey);
+            const body = await jsonBody(req, 8192);
+            const receipt = await agentOps.enqueueQuestion(auth.session.workspaceId, body, identity);
+            send(res, 202, receipt, {'Cache-Control':'no-store'});
+          }
+          return;
+        }
+
         if (req.method === 'POST' && pathname === '/api/agents/command') {
           const rate = commandLimiter.check(rateKey);
           if (!rate.allowed) throw Object.assign(new Error('Commander frequency limit reached'), { status: 429, code: 'COMMAND_RATE_LIMITED' });
           commandLimiter.fail(rateKey);
           const body = await jsonBody(req, 32768);
-          const command = text(body.command, 1000);
+          const command = text(checkCommandLength(body.command), 1000);
           if (!command) throw Object.assign(new Error('Command required'), { status: 400, code: 'COMMAND_REQUIRED' });
           const runId = `agent_run_${crypto.randomUUID()}`;
           await mutate(auth, async state => { recordWork(state, { id: runId, title: command, source: 'commander', status: 'IN PROGRESS', evidence: [] }); });

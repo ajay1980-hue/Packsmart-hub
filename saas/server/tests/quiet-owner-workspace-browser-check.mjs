@@ -57,14 +57,35 @@ try {
       check(await page.locator('#sync-shopify').isDisabled(), 'Shopify import is separately gated');
       check(await page.locator('#sync-all-channels').isDisabled(), 'broad sync disabled');
       check(await page.locator('#refresh-all').textContent() === 'Reload dashboard', 'refresh semantics clear');
+      const brain = page.locator('#view-overview details#owner-brain');
+      const question = brain.locator('textarea'), answer = brain.locator('output');
       for (const scale of [100, 200]) {
+        let beforeBrain;
         await page.evaluate(value => { document.documentElement.style.fontSize = value + '%'; }, scale);
         for (const view of ['overview', 'profit', 'orders', 'channels', 'approvals']) {
           if (width < 900 && !await page.locator('.sidebar').isVisible()) await page.locator('#mobile-menu').click();
           await page.locator(`#main-nav [data-view="${view}"]`).focus(); await page.keyboard.press('Enter');
           check(await page.locator(`#view-${view}`).isVisible(), `existing view ${view}`);
           check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `layout ${width}/${scale}/${view}`);
-          if (view === 'overview') check(await overviewActionsFit(page), `overview actions remain inside their headings ${width}/${scale}`);
+          if (view === 'overview') {
+            check(await overviewActionsFit(page), `overview actions remain inside their headings ${width}/${scale}`);
+            check(await brain.isVisible(), 'quiet owner can open the local Brain panel');
+            beforeBrain = requests.length;
+            await brain.locator('summary').click();
+            check(await question.isEditable() && await brain.locator('[data-ask]').isEnabled(), 'only the local calculation controls are available');
+            await question.fill('30% of £40');
+            await brain.locator('[data-ask]').click();
+            await answer.filter({ hasText: /£12(?![\d.])/ }).waitFor();
+            check(await brain.locator('[data-cloud], [data-ask-cloud], [data-handoff], [data-share], [data-copy], a').count() === 0,
+              'quiet Brain has no cloud, share or handoff controls');
+            check(await page.locator('#commander-form button').isDisabled(), 'using Brain keeps paid Commander disabled');
+            check(requests.length === beforeBrain && external === 0, 'the calculation made no browser request');
+            check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `open Brain layout ${width}/${scale}`);
+          } else if (view === 'profit') {
+            check(!(await brain.evaluate(panel => panel.open)), 'leaving overview closes Brain');
+            check(await question.inputValue() === '' && await answer.textContent() === '', 'leaving overview clears the question and answer');
+            check(requests.length === beforeBrain && external === 0, 'no deferred request from Brain after navigation');
+          }
         }
         if (width < 900 && !await page.locator('.sidebar').isVisible()) await page.locator('#mobile-menu').click();
         await page.locator('#main-nav [data-view="overview"]').click();
@@ -108,6 +129,7 @@ try {
       f.fake.states.get(state.workspace.id).users[0].role = 'admin';
       await page.locator('#refresh-all').click(); await page.locator('#loading-screen').waitFor({ state: 'visible' });
       check(!await page.locator('#app-shell').isVisible(), 'owner revocation closes app');
+      check(!await brain.isVisible(), 'revoked owners cannot access Brain');
       f.fake.states.get(state.workspace.id).users[0].role = 'owner';
       // Exact same local origin, new server with feature off: no automatic migration or bootstrap.
       const port = f.server.address().port; await f.close();

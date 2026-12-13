@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { AI_MODEL_CATALOG } from './ai-economics.mjs';
 import { futureAllowanceEffects } from './future-allowance.mjs';
 import { routeOperatorBrief } from './operator-brief-routing.mjs';
-import { OPERATOR_BRIEF_ADAPTER, OPERATOR_BRIEF_SHAPE, OPERATOR_BRIEF_ENDPOINT,
+import { allowedGeneralQuestion, containsPrivateDetails } from './commander-calculator.mjs';
+import { OPERATOR_BRIEF_ADAPTER, OPERATOR_BRIEF_SHAPE, OPERATOR_BRIEF_ENDPOINT, GENERAL_QUESTION_SHAPE, generalQuestionPolicy,
   briefDigest, briefSafeCode, briefUsageReceipt, briefExecutionAllowed, operatorBriefPolicy, validBriefJob } from './operator-brief-policy.mjs';
 
 const truthy = value => ['1','true','yes','on'].includes(String(value || '').toLowerCase());
@@ -24,6 +25,13 @@ function outputText(body) {
   return safeText(body.output.slice(0, 20).flatMap(item => Array.isArray(item?.content) ? item.content.slice(0, 20) : [])
     .filter(item => item?.type === 'output_text' && typeof item.text === 'string')
     .map(item => safeText(item.text, 2500)).filter(Boolean).join('\n'), 2500);
+}
+
+// No access to the workspace, Commander run, prior messages, or tools.
+function questionBody(model, question, outputTokens) {
+  return JSON.stringify({ model,
+    instructions: 'Answer the general question in plain English in up to 150 words. Give a useful example when relevant. You have no workspace data, live sources or tools. Say what you cannot verify. Never claim to access private records, approve a request or perform an action. Do not request personal details or credentials.',
+    input: question, max_output_tokens: outputTokens, reasoning: { effort: 'low' }, store: false });
 }
 
 function requestBody(workspaceId, route, command, run, outputTokens) {
@@ -90,6 +98,7 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
   const configuration = () => {
     const apiKey = String(env.OPENAI_API_KEY || '').trim();
     return { apiKey, enabled: truthy(env.RUNVARA_OPENAI_ENABLED) && apiKey.length >= 20,
+      questionsEnabled: env.RUNVARA_GENERAL_QUESTIONS_ENABLED === 'true' && !readRoutingEvidence,
       futureAllowanceEnabled: truthy(env.RUNVARA_AI_FUTURE_ALLOWANCE_ENABLED),
       endpoint: String(env.OPENAI_API_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '') + '/responses',
       outputTokens: env.RUNVARA_AI_MAX_OUTPUT_TOKENS === undefined ? 500 : Number(env.RUNVARA_AI_MAX_OUTPUT_TOKENS) };
@@ -99,29 +108,57 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
       new Date(Date.UTC(time.getUTCFullYear(), time.getUTCMonth() + 1, 1)).toISOString());
   }
 
-  async function enhanceCommander({ workspaceId, jobId, jobContext, route: proposedRoute, command, run, state }) {
+  const durableUsage = () => store?.provider === 'supabase' && typeof store.reserveProviderUsage === 'function'
+    && typeof store.settleProviderUsage === 'function' && typeof store.getOperatorBriefContext === 'function';
+  const supported = route => route?.provider === 'openai' && typeof route.model === 'string'
+    && Object.hasOwn(AI_MODEL_CATALOG, route.model) && AI_MODEL_CATALOG[route.model].provider === 'openai';
+  const workerEnabled = (state, general) => (!general || state?.agentSettings?.commander?.enabled === true)
+    && briefExecutionAllowed({ agentOpsEnabled: state?.agentOps?.enabled,
+      agentOpsPaused: state?.agentOps?.paused, commanderEnabled: state?.agentSettings?.commander?.enabled });
+
+  // Configuration only. Neither reserves capacity nor grants admission.
+  function generalQuestionAvailable({ state, workspaceId, route } = {}) {
+    try {
+      const config = configuration();
+      return config.enabled && config.questionsEnabled && supported(route) && durableUsage() && workerEnabled(state, true)
+        && generalQuestionPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens,
+          endpoint: config.endpoint, now: now() }).allowed;
+    } catch { return false; }
+  }
+
+  // The worker selects the operation by method. No caller-supplied payload
+  // field can turn a business brief into a general question or vice versa.
+  const enhanceCommander = input => dispatch(input, OPERATOR_BRIEF_SHAPE);
+  const answerGeneralQuestion = input => dispatch(input, GENERAL_QUESTION_SHAPE);
+  async function dispatch({ workspaceId, jobId, jobContext, route: proposedRoute, command, run, question, state, verifyOwner, expiresAt }, shape) {
+    const general = shape === GENERAL_QUESTION_SHAPE;
+    const readPolicy = general ? generalQuestionPolicy : operatorBriefPolicy;
     const route = Object.freeze({ provider: proposedRoute?.provider, model: proposedRoute?.model, tier: proposedRoute?.tier });
+    const serialize = tokens => general ? questionBody(route.model, question, tokens) : requestBody(workspaceId, route, command, run, tokens);
     const outcome = effects();
     if (state?.aiEconomics?.governance?.futureAllowance !== undefined) Object.assign(outcome,futureAllowanceEffects());
     const result = (reason, extra = {}) => ({ used: false, reason, route, effects: { ...outcome }, ...extra });
     const config = configuration();
     if (!config.enabled) return result('PROVIDER_NOT_CONFIGURED');
+    if (!general && containsPrivateDetails(command)) return result('AI_PRIVATE_COMMAND_LOCAL_ONLY');
+    if (general && !config.questionsEnabled) return result('AI_GENERAL_QUESTIONS_DISABLED');
+    if (general && (typeof verifyOwner !== 'function' || !Number.isSafeInteger(expiresAt) || now() >= expiresAt))
+      return result('AI_QUESTION_OWNER_UNVERIFIED');
+    if (general && !allowedGeneralQuestion(question)) return result('AI_GENERAL_QUESTION_INVALID');
     if (state?.aiEconomics?.governance?.futureAllowance !== undefined && !config.futureAllowanceEnabled) return result('AI_FUTURE_ALLOWANCE_DISABLED');
-    if (route?.provider !== 'openai' || !AI_MODEL_CATALOG[route?.model] || AI_MODEL_CATALOG[route.model].provider !== 'openai') return result('ROUTE_NOT_SUPPORTED');
-    if (store?.provider !== 'supabase' || typeof store.reserveProviderUsage !== 'function'
-      || typeof store.settleProviderUsage !== 'function' || typeof store.getOperatorBriefContext !== 'function') return result('AI_USAGE_DURABLE_STORE_REQUIRED');
+    if (!supported(route)) return result('ROUTE_NOT_SUPPORTED');
+    if (!durableUsage()) return result('AI_USAGE_DURABLE_STORE_REQUIRED');
     if (!validBriefJob(jobContext, workspaceId, jobId, now())) return result('AI_JOB_LEASE_INVALID');
-    if (!briefExecutionAllowed({ agentOpsEnabled: state?.agentOps?.enabled, agentOpsPaused: state?.agentOps?.paused,
-      commanderEnabled: state?.agentSettings?.commander?.enabled })) return result('AI_WORKER_POLICY_BLOCKED');
+    if (!workerEnabled(state, general)) return result('AI_WORKER_POLICY_BLOCKED');
     const job = Object.freeze({ ...jobContext });
-    const policy = operatorBriefPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens, endpoint: config.endpoint, now: now() });
+    const policy = readPolicy({ state, workspaceId, model: route.model, outputTokens: config.outputTokens, endpoint: config.endpoint, now: now() });
     if (!policy.allowed) return result(policy.reason);
     // The dormant routing-evidence constructor has a distinct whole-policy proof
     // contract. Do not silently reinterpret it as an additional-allowance proof.
     if (policy.futureAllowance && readRoutingEvidence) return result('AI_FUTURE_ROUTING_NOT_SUPPORTED');
     if (Date.parse(job.createdAt) < policy.jobNotBefore) return result('AI_LEGACY_JOB_DISPATCH_UNVERIFIED');
-    let deadline = Math.min(policy.validUntil, Date.parse(job.leaseUntil));
-    const body = requestBody(workspaceId, route, command, run, config.outputTokens);
+    let deadline = Math.min(policy.validUntil, Date.parse(job.leaseUntil), general ? expiresAt : Infinity);
+    const body = serialize(config.outputTokens);
     if (Buffer.byteLength(body) > 65536) return result('AI_REQUEST_BYTES_EXCEEDED');
     const accountDigest = briefDigest(config.apiKey);
     if (policy.futureAllowance && policy.futureAllowance.credentialDigest !== accountDigest) return result('AI_FUTURE_ACCOUNT_MISMATCH');
@@ -132,11 +169,13 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
       deadline = Math.min(deadline, routing.validUntil);
       if (now() >= deadline) return result('AI_ADMISSION_EVIDENCE_EXPIRED');
     }
-    const requestFingerprint = briefDigest({ workspaceId, jobId, shape: OPERATOR_BRIEF_SHAPE, provider: 'openai',
+    const requestFingerprint = briefDigest({ workspaceId, jobId, shape, provider: 'openai',
       adapterId: OPERATOR_BRIEF_ADAPTER, model: route.model, endpoint: config.endpoint, accountDigest,
       bodyDigest: briefDigest(body), policyFingerprint: policy.fingerprint,
       inputTokenBound: policy.inputTokenBound, outputTokenBound: policy.outputTokenBound,
       ...(routing ? { routingFingerprint: routing.bindingFingerprint } : {}) });
+    // SQL's existing single-dispatch key belongs to the job, even if its
+    // request shape changes. Only the fingerprint distinguishes the two bodies.
     const reservationInput = Object.freeze({ jobId, workerId: job.workerId, jobAttempt: job.attempt,
       callKey: `${jobId}:${OPERATOR_BRIEF_SHAPE}`, requestFingerprint, provider: 'openai', adapterId: OPERATOR_BRIEF_ADAPTER,
       model: route.model, inputTokenBound: policy.inputTokenBound, outputTokenBound: policy.outputTokenBound,
@@ -165,6 +204,7 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
       && reservation.reservedInputTokens === policy.inputTokenBound && reservation.reservedOutputTokens === policy.outputTokenBound
       && reservation.reservedTotalTokens === policy.inputTokenBound + policy.outputTokenBound
       && Number.isSafeInteger(reservation.reservedCostMicros) && reservation.reservedCostMicros >= 0
+      && (!general || reservation.reservedCostMicros === policy.questionCostMicros)
       && (!routing || reservation.reservedCostMicros === routing.routingDecision.estimatedRequestBudget.costMicros)
       && typeof reservation.windowStart === 'string' && /^[0-9]{4}-(?:0[1-9]|1[0-2])-01$/.test(reservation.windowStart)
       && reservation.pricingVersion === policy.pricingVersion;
@@ -177,17 +217,25 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
     try { context = await store.getOperatorBriefContext(workspaceId, jobId); }
     catch { return result('AI_USAGE_CONTEXT_UNAVAILABLE'); }
     const liveJob = context?.job;
-    if (!briefExecutionAllowed(context?.executionPolicy)) return result('AI_WORKER_POLICY_BLOCKED');
+    if (!briefExecutionAllowed(context?.executionPolicy) || (general && context.executionPolicy.commanderEnabled !== true)) {
+      return result('AI_WORKER_POLICY_BLOCKED');
+    }
     if (context?.workspaceId !== workspaceId || !validBriefJob(liveJob, workspaceId, jobId, now())
       || liveJob.workerId !== job.workerId || liveJob.attempt !== job.attempt || liveJob.leaseUntil !== job.leaseUntil
       || liveJob.createdAt !== job.createdAt || Date.parse(liveJob.createdAt) < policy.jobNotBefore
       || liveJob.provider !== 'openai' || liveJob.model !== route.model) return result('AI_JOB_LEASE_INVALID');
+    if (general) {
+      try {
+        if ((await verifyOwner()) !== true) return result('AI_QUESTION_OWNER_UNVERIFIED');
+      } catch { return result('AI_QUESTION_OWNER_UNVERIFIED'); }
+    }
     const current = configuration();
-    const livePolicy = operatorBriefPolicy({ state: { workspace: { id: context.workspaceId }, aiEconomics: context.aiEconomics },
+    const livePolicy = readPolicy({ state: { workspace: { id: context.workspaceId }, aiEconomics: context.aiEconomics },
       workspaceId, model: route.model, outputTokens: current.outputTokens, endpoint: current.endpoint, now: now() });
     if (!current.enabled || (policy.futureAllowance && !current.futureAllowanceEnabled) || !livePolicy.allowed || livePolicy.fingerprint !== policy.fingerprint
       || current.endpoint !== config.endpoint || briefDigest(current.apiKey) !== accountDigest
-      || requestBody(workspaceId, route, command, run, current.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
+      || (general && (!current.questionsEnabled || !allowedGeneralQuestion(question)))
+      || serialize(current.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
     if (routing) {
       const liveRouting = await readBriefRouting(readRoutingEvidence, {
         economics: context.aiEconomics, workspaceId, jobId, route, config: current, accountDigest, now });
@@ -196,7 +244,7 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
       // credential, configuration or payload change while it was pending.
       const final = configuration();
       if (!final.enabled || (policy.futureAllowance && !final.futureAllowanceEnabled) || final.endpoint !== config.endpoint || briefDigest(final.apiKey) !== accountDigest
-        || requestBody(workspaceId, route, command, run, final.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
+        || serialize(final.outputTokens) !== body) return result('AI_ADMISSION_CONTEXT_CHANGED');
     }
     const settleUncertain = async reason => {
       outcome.uncertainSubmissions = 1; outcome.usageStatus = 'uncertain';
@@ -226,8 +274,16 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
     let settlement;
     try { settlement = await store.settleProviderUsage(workspaceId, { reservationId, requestFingerprint, outcome: 'complete', receipt }); }
     catch { outcome.usageStatus = 'uncertain'; return result('AI_USAGE_SETTLEMENT_UNCERTAIN'); }
+    // The ledger needs the full receipt even on overrun. Never release a
+    // question result when a "settled" acknowledgement contradicts the hold.
     if (settlement?.reservationId !== reservationId || !['settled', 'overrun'].includes(settlement.status)
-      || !exactCost(settlement.accountedCostMicros)) { outcome.usageStatus = 'uncertain'; return result('AI_USAGE_SETTLEMENT_UNCERTAIN'); }
+      || !exactCost(settlement.accountedCostMicros)
+      || (general && settlement.status === 'settled' && (
+        receipt.inputTokens > policy.inputTokenBound || receipt.outputTokens > policy.outputTokenBound
+        || BigInt(settlement.accountedCostMicros) > BigInt(policy.questionCostMicros)))) {
+      outcome.usageStatus = 'uncertain';
+      return result('AI_USAGE_SETTLEMENT_UNCERTAIN');
+    }
     Object.assign(outcome, { usageStatus: settlement.status, costStatus: 'accounted', accountedCostMicros: settlement.accountedCostMicros });
     const usage = { ...receipt, accountedCostMicros: settlement.accountedCostMicros, currency: 'USD' };
     delete usage.jobId;
@@ -235,7 +291,7 @@ function createProvider({ env = process.env, store, fetchImpl = fetch, now = Dat
     if (!summary) return result('AI_RESPONSE_TEXT_UNAVAILABLE', { usage });
     return { used: true, route, summary, usage, requestId: receipt.providerRequestId, effects: { ...outcome } };
   }
-  return { get enabled() { return configuration().enabled; }, enhanceCommander, monthlyUsage };
+  return { get enabled() { return configuration().enabled; }, enhanceCommander, generalQuestionAvailable, answerGeneralQuestion, monthlyUsage };
 }
 
 // Existing production callers retain their current contract and fingerprint.

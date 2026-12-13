@@ -8,6 +8,43 @@
   };
   let approvalRequestUI = null, parcel2goUI = null, parcel2goQuoteUI = null;
   let shopifyRuntimeUI=null;
+  const generalPanel = document.getElementById('commander-questions');
+  function currentQuestionOwner() {
+    const session = state.session;
+    return session?.user?.role === 'owner' &&
+      !session.user.passwordChangeRequired && Date.parse(session.expiresAt) > Date.now() &&
+      !!session.workspace?.id && session.workspace.id === state.data?.workspace?.id &&
+      !!session.user.id && session.user.id === state.data?.user?.id && state.data.user.role === 'owner' &&
+      state.data.aiTeam?.some(agent => agent.id === 'commander' && agent.enabled === true);
+  }
+  function questionsEnabled() {
+    return currentQuestionOwner() && !state.session.maintenance && !state.session.ownerWorkspace;
+  }
+  // The protected overview has no handoff controls, business commands or
+  // network callbacks. Its local input is separate from the AI Team form.
+  const ownerBrain = document.getElementById('owner-brain');
+  function localBrainEnabled() {
+    return !ownerWorkspaceClosed && currentQuestionOwner() && state.session.maintenance === true &&
+      state.session.ownerWorkspace === true && state.data.ownerWorkspace === true &&
+      state.data.automaticWorkPaused === true;
+  }
+  const localQuestions = ownerBrain && window.RunvaraQuestions?.mountLocal?.(ownerBrain,
+    () => state.view === 'overview' && localBrainEnabled());
+  // Keep session details, credentials and workspace data out of the panel.
+  const questionAttempts = new WeakMap();
+  function questionScope() {
+    if (!questionsEnabled() || !state.csrf || state.data.generalQuestionsEnabled !== true) return null;
+    if (!questionAttempts.has(state.session)) questionAttempts.set(state.session, new Map());
+    return questionAttempts.get(state.session);
+  }
+  const questions = generalPanel && window.RunvaraQuestions?.mount(generalPanel,
+    () => state.view === 'ai-team' && questionsEnabled(), { request, questionScope });
+  function hideQuestions() {
+    questions?.reset();
+    if (generalPanel) generalPanel.hidden = true;
+    localQuestions?.reset();
+    if (ownerBrain) ownerBrain.hidden = true;
+  }
   function runtimeRenewalController(){return shopifyRuntimeUI ||= window.RunvaraShopifyRuntime?.create({request,getContext:()=>({session:state.session,closed:ownerWorkspaceClosed,view:state.view}),onAuthFailure:()=>closeOwnerWorkspace('Owner access could not be verified. Check your session.')});}
   function p2gController(){return parcel2goUI ||= window.RunvaraParcel2GoEntry?.create({request,getContext:()=>({session:state.session,closed:ownerWorkspaceClosed,view:state.view})});}
   function p2gQuoteController(){return parcel2goQuoteUI ||= window.RunvaraParcel2GoQuote?.create({request,getContext:()=>({session:state.session,closed:ownerWorkspaceClosed,view:state.view})});}
@@ -433,9 +470,13 @@
   function applyOwnerWorkspaceControls() {
     if (state.session?.ownerWorkspace !== true) return;
     document.body.classList.add('owner-workspace');
+    const allowLocal = Boolean(localQuestions && localBrainEnabled());
+    if (ownerBrain) ownerBrain.hidden = !allowLocal;
     for (const control of $('#app-shell').querySelectorAll('button, input, select, textarea')) {
       const view = control.dataset.view || control.dataset.viewLink;
-      const available = shopifyRuntimeUI?.allowsControl(control.id) || parcel2goUI?.allowsControl(control.id) || parcel2goQuoteUI?.allowsControl(control.id) || (view && ownerWorkspaceViews.has(view)) || control.hasAttribute('data-period')
+      const available = (allowLocal && ownerBrain.contains(control) &&
+        (control.id === 'owner-brain-input' || control.id === 'owner-brain-ask'))
+        || shopifyRuntimeUI?.allowsControl(control.id) || parcel2goUI?.allowsControl(control.id) || parcel2goQuoteUI?.allowsControl(control.id) || (view && ownerWorkspaceViews.has(view)) || control.hasAttribute('data-period')
         || ['mobile-menu', 'product-search', 'product-status', 'product-sort', 'order-filter', 'refresh-all','catalogue-import-status'].includes(control.id)
         || control.id === 'catalogue-import-start' && catalogueCanRun()
         || control.id === 'shopify-token-exchange-start' && tokenCanRun()
@@ -458,6 +499,7 @@
     if (notice.textContent !== message) notice.textContent = message;
   }
   function closeOwnerWorkspace(message) {
+    hideQuestions();
     shopifyRuntimeUI?.clear();
     parcel2goUI?.clear();
     parcel2goQuoteUI?.clear();
@@ -664,6 +706,7 @@
   }
 
   function showLogin() {
+    hideQuestions();
     parcel2goUI?.clear();
     parcel2goQuoteUI?.clear();
     approvalRequestUI?.refresh();
@@ -799,6 +842,7 @@
   }
 
   async function loadSession() {
+    hideQuestions();
     invalidateProductReadiness();
     try {
       const session = await request('/api/auth/session');
@@ -825,6 +869,7 @@
   }
 
   async function loadBootstrap(options) {
+    hideQuestions();
     invalidateProductReadiness();
     const ownerSession = state.session?.ownerWorkspace === true ? state.session : null;
     const ownerEpoch = ownerWorkspaceEpoch;
@@ -888,6 +933,8 @@
   }
 
   function setView(view) {
+    if (view !== 'ai-team') questions?.reset();
+    if (view !== 'overview') localQuestions?.reset();
     if (state.session?.ownerWorkspace && !ownerWorkspaceViews.has(view)) return;
     if (view !== 'approvals') approvalRequestUI?.interrupt();
     if (view === 'issues') renderSeoReview();
@@ -1904,6 +1951,8 @@
   }
 
   function renderAiTeam() {
+    if (questions && questionsEnabled()) generalPanel.hidden = false;
+    else hideQuestions();
     const team = state.data.aiTeam || [];
     const commander = team.find(agent => agent.id === 'commander');
     $('#commander-team-size').textContent = String(team.filter(agent => agent.id !== 'commander').length) + ' specialists';
@@ -3637,13 +3686,17 @@
   $('#approval-filter').addEventListener('change', event => { state.approvalFilter = event.target.value; renderApprovals(); });
 
   $('#commander-form').addEventListener('submit', async event => {
+    questions?.reset();
     event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button'); const error = $('#commander-error'); error.textContent = ''; setBusy(button, true, 'Team working…');
     form.closest('.command-card').setAttribute('aria-busy', 'true');
     try {
       const payload = await request('/api/agents/command', { method: 'POST', body: JSON.stringify({ command: form.command.value }) });
       const run = payload.run; renderCommanderBrief(run);
       form.reset(); await loadBootstrap({ migrate: false }); setView('ai-team'); showMessage('Commander analysis: ' + run.workStatus + '. Evidence is recorded in Value & Work.');
-    } catch (commandError) { error.textContent = commandError.message; }
+    } catch (commandError) {
+      if (commandError.code === 'COMMANDER_DISABLED' || [401, 403].includes(commandError.status)) hideQuestions();
+      error.textContent = commandError.message;
+    }
     finally { form.closest('.command-card').setAttribute('aria-busy', 'false'); setBusy(button, false); }
   });
 
@@ -4142,15 +4195,16 @@
   $('#sync-all-channels').addEventListener('click', async event => { const button = event.currentTarget; setBusy(button, true, 'Syncing…'); try { await request('/api/integrations/sync', { method: 'POST', body: '{}' }); await loadBootstrap({ migrate: false }); showMessage('All available commerce sources refreshed read-only.'); } catch (error) { showMessage(error.message, 'error'); } finally { setBusy(button, false); } });
   $('#refresh-all').addEventListener('click', async event => { const button = event.currentTarget; setBusy(button, true, 'Reloading...'); try { if (!state.session?.ownerWorkspace) await request('/api/integrations/sync', { method: 'POST', body: '{}' }); await loadBootstrap({ migrate: false }); showMessage(state.session?.ownerWorkspace ? 'Dashboard reloaded from retained records. No source sync ran.' : 'Operations data refreshed.'); } catch (error) { showMessage(error.message, 'error'); } finally { setBusy(button, false); if (state.session?.ownerWorkspace) applyOwnerWorkspaceControls(); } });
   $('#refresh-audit').addEventListener('click', event => { const button = event.currentTarget; setBusy(button, true, 'Refreshing…'); loadAudit().catch(error => showMessage(error.message, 'error')).finally(() => setBusy(button, false)); });
-  $('#logout').addEventListener('click', async () => { resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
+  $('#logout').addEventListener('click', async () => { hideQuestions(); resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
   $('#show-password-change').addEventListener('click', () => $('#account-password-form').classList.toggle('hidden'));
   $('#account-password-form').addEventListener('submit', async event => {
+    questions?.reset();
     window.RunvaraConnections?.interruptContent('Password change started');
     interruptObjectiveContent('Password change started');
     resetObjectiveEditing(true, true);
     resetBusinessGraph();
     event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button'); const error = form.querySelector('.form-error'); error.textContent = ''; setBusy(button, true, 'Updating…');
-    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); resetBusinessGraph(); state.csrf = payload.csrf; resetSeoReview(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
+    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); hideQuestions(); resetBusinessGraph(); state.session = payload; state.csrf = payload.csrf; resetSeoReview(); renderAiTeam(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
     catch (passwordError) { error.textContent = passwordError.message; }
     finally { setBusy(button, false); }
   });
