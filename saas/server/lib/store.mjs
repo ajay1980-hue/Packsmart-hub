@@ -1,3 +1,4 @@
+import {prepareImprovementSnapshot} from './improvement-transactions.mjs';
 import crypto from 'node:crypto';
 import { PUBLIC_SUPPORT_WORKSPACE, SUPPORT_READ_MAX_BYTES, supportOrderProjection, supportUnavailable } from './customer-support.mjs';
 import { supportBundleProductProjection } from './support-product-facts.mjs';
@@ -411,6 +412,10 @@ export function upgradeState(state, env = process.env) {
 }
 
 const localFileStores = new WeakSet();
+// Bind memory writes to the store's original test configuration. A server
+// option or a later change to an environment object cannot enable a live store.
+const memoryRehearsalStores = new WeakSet();
+export function isMemoryRehearsalStore(store) { return memoryRehearsalStores.has(store); }
 export function isLocalFileStore(store) { return localFileStores.has(store); }
 async function writeLocalFile(store, all, beforeRetry) {
   const serialized = JSON.stringify(all);
@@ -422,11 +427,11 @@ async function writeLocalFile(store, all, beforeRetry) {
   // The caller retains the transaction lock. Retry only the same replacement,
   // never recreate the temp or replay work after an uncertain acknowledgement.
   for (let attempt = 0; attempt < 50; attempt++) {
-    if (attempt > 0) {
-      if (JSON.stringify(all) !== serialized) throw conflict();
-      beforeRetry?.();
-      if (JSON.stringify(all) !== serialized) throw conflict();
-    }
+    // Temp-file I/O can outlive a short-lived permit before the first rename.
+    // Recheck every attempt while the same transaction lock is retained.
+    if (JSON.stringify(all) !== serialized) throw conflict();
+    beforeRetry?.();
+    if (JSON.stringify(all) !== serialized) throw conflict();
     try { await fs.rename(temp, destination); return; }
     catch (error) {
       if (process.platform !== 'win32' || error.code !== 'EPERM' || attempt === 49) throw error;
@@ -462,6 +467,7 @@ export async function withLocalFileState(store, workspaceId, callback) {
 class FileStore {
   constructor(env, activityOptions = {}) {
     localFileStores.add(this);
+    if (env.NODE_ENV === 'test' && !env.SUPABASE_URL && !env.SUPABASE_SERVICE_ROLE_KEY) memoryRehearsalStores.add(this);
     Object.defineProperty(this, 'contentExecutionReceiptCapability', { value: env.CONTENT_EXECUTION_RECEIPT_CONTRACT ?? null });
     this.activityMeter = createActivityMeter({ ...activityOptions, dbAvailable: false });
     const defaultPath = fileURLToPath(new URL('../data/state.json', import.meta.url));
@@ -511,7 +517,7 @@ class FileStore {
     return supportBundleProductProjection(workspaceId,state.products,sku,{context:supportBundleContextFromState(state)});
   }
 
-  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit } = {}) {
+  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, improvementDecision } = {}) {
     if (beforeEffects !== undefined) throw Object.assign(new Error('Pre-effect guards require Supabase persistence'), { code: 'PERSISTENCE_GUARD_UNAVAILABLE', status: 503 });
     if (protectedMetaCommit !== undefined) throw metaReceiptError('UNAVAILABLE', 503);
     if (protectedOrderRecovery !== undefined) throw orderRecoveryError('UNAVAILABLE', 503);
@@ -537,8 +543,14 @@ class FileStore {
         if (observer === undefined) delete upgraded.integrationStatus.meta.containerObserver;
         else upgraded.integrationStatus.meta.containerObserver = structuredClone(observer);
       }
-      all[workspaceId] = upgraded;
       assertCurrent(upgraded);
+      assertWorkspace(workspaceId, upgraded);
+      if (isMemoryRehearsalStore(this)) {
+        prepareImprovementSnapshot(this, workspaceId, upgraded, existing, improvementDecision);
+      } else if (improvementDecision !== undefined) {
+        throw Object.assign(new Error('Improvement rehearsal unavailable'), {code:'IMPROVEMENT_LOCAL_ONLY',status:403});
+      }
+      all[workspaceId] = upgraded;
       await writeLocalFile(this, all, () => assertCurrent(upgraded));
       state._revision = upgraded._revision;
       markPersisted(state);

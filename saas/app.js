@@ -468,6 +468,7 @@
   }
   let ownerWorkspaceObserver = null, ownerWorkspaceExpiry = null, ownerWorkspaceClosed = false, ownerWorkspaceEpoch = 0;
   function applyOwnerWorkspaceControls() {
+    checkQuietReview();
     if (state.session?.ownerWorkspace !== true) return;
     document.body.classList.add('owner-workspace');
     const allowLocal = Boolean(localQuestions && localBrainEnabled());
@@ -500,6 +501,7 @@
   }
   function closeOwnerWorkspace(message) {
     hideQuestions();
+    clearMemoryViews();
     shopifyRuntimeUI?.clear();
     parcel2goUI?.clear();
     parcel2goQuoteUI?.clear();
@@ -523,7 +525,7 @@
   document.addEventListener('submit', event => {
     if (state.session?.ownerWorkspace && event.target.closest('#app-shell')) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, true);
-  window.addEventListener('pagehide', () => { if (state.session?.ownerWorkspace) closeOwnerWorkspace('Check your session to reopen the workspace.'); });
+  window.addEventListener('pagehide', () => { if (state.session?.ownerWorkspace) closeOwnerWorkspace('Check your session to reopen the workspace.'); else clearMemoryViews(); });
 
   function escapeHtml(value) {
     return String(value == null ? '' : value)
@@ -707,6 +709,7 @@
 
   function showLogin() {
     hideQuestions();
+    clearMemoryViews();
     parcel2goUI?.clear();
     parcel2goQuoteUI?.clear();
     approvalRequestUI?.refresh();
@@ -843,6 +846,7 @@
 
   async function loadSession() {
     hideQuestions();
+    clearMemoryViews();
     invalidateProductReadiness();
     try {
       const session = await request('/api/auth/session');
@@ -870,9 +874,12 @@
 
   async function loadBootstrap(options) {
     hideQuestions();
+    clearMemoryViews();
     invalidateProductReadiness();
     const ownerSession = state.session?.ownerWorkspace === true ? state.session : null;
-    const ownerEpoch = ownerWorkspaceEpoch;
+    const ownerEpoch = ownerWorkspaceEpoch, snapshotEpoch = memoryEpoch;
+    const ownerSnapshotChanged = () => ownerSession && (state.session !== ownerSession ||
+      ownerEpoch !== ownerWorkspaceEpoch || snapshotEpoch !== memoryEpoch || ownerWorkspaceClosed);
     interruptCostSource();
     window.RunvaraBriefHistory?.reset();
     resetSeoReview('Refreshing SEO review. Classification is unavailable until the current workspace snapshot loads.');
@@ -891,11 +898,11 @@
     const productReadinessRequestStarted=performance.now();
     try {
       data = await request('/api/bootstrap');
-      if (ownerSession && (state.session !== ownerSession || ownerEpoch !== ownerWorkspaceEpoch || ownerWorkspaceClosed)) return;
+      if (ownerSnapshotChanged()) return;
       if (ownerSession && (data.ownerWorkspace !== true || data.workspace?.id !== ownerSession.workspace.id || data.user?.id !== ownerSession.user.id || data.user?.role !== 'owner' || !(Date.parse(ownerSession.expiresAt) > Date.now()))) throw new Error('Owner workspace response could not be verified.');
       if(ownerSession)bindProductReadinessWindow(data,productReadinessRequestStarted);
     } catch (error) {
-      if (ownerSession && (state.session !== ownerSession || ownerEpoch !== ownerWorkspaceEpoch)) return;
+      if (ownerSnapshotChanged()) return;
       if (ownerSession) closeOwnerWorkspace(error.message);
       throw error;
     }
@@ -924,6 +931,7 @@
       localStorage.removeItem(LOCAL.automations);
     }
     renderAll(); showApp(); mountCatalogueImport(); mountOwnerWorkspaceControls();
+    if (ownerSession) renderQuietReview();
   }
 
   function setBusy(button, busy, busyText) {
@@ -1353,7 +1361,147 @@
     }
   }
 
+  // An owner review belongs to one verified bootstrap. It only reads the
+  // supplied projection. A manual dashboard reload obtains another snapshot.
+  let quietReview = null;
+  const reviewLifetime = 5 * 60 * 1000;
+  function quietReviewCurrent({session, snapshot, feed, snapshotAt}) {
+    const now = Date.now();
+    return !ownerWorkspaceClosed && session === state.session && snapshot === state.data &&
+      session?.maintenance === true && session.ownerWorkspace === true &&
+      snapshot?.ownerWorkspace === true && snapshot.automaticWorkPaused === true &&
+      session.workspace?.id === 'packsmart-solutions' && snapshot.workspace?.id === session.workspace.id &&
+      session.user?.role === 'owner' && snapshot.user?.role === 'owner' &&
+      session.user.id && session.user.id === snapshot.user.id &&
+      session.user.active !== false && snapshot.user.active !== false &&
+      session.user.passwordChangeRequired === false && snapshot.user.passwordChangeRequired === false &&
+      state.csrf && session.csrf === state.csrf && snapshot.csrf === state.csrf &&
+      Date.parse(session.expiresAt) > now && snapshot.workspaceSnapshotAt === snapshotAt &&
+      snapshot.dashboard?.reasoningBrief === feed && Number.isSafeInteger(feed?.asOf) &&
+      feed.asOf <= now && now - feed.asOf < reviewLifetime;
+  }
+  function clearQuietReview() {
+    if (!quietReview) return;
+    clearTimeout(quietReview.timer);
+    quietReview = null;
+    const panel = $('#owner-business-review');
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+  function checkQuietReview() {
+    if (quietReview && !quietReviewCurrent(quietReview)) clearQuietReview();
+  }
+  document.addEventListener('visibilitychange', checkQuietReview);
+  window.addEventListener('focus', checkQuietReview);
+  function renderQuietReview() {
+    clearQuietReview();
+    const panel = $('#owner-business-review'), snapshot = state.data;
+    const review = {session:state.session, snapshot, feed:snapshot?.dashboard?.reasoningBrief,
+      snapshotAt:snapshot?.workspaceSnapshotAt};
+    if (!panel || !quietReviewCurrent(review)) return;
+    window.RunvaraDispatchMemoryUI?.renderReasoning?.(panel, review.feed, document, {savedWorkspace:true});
+    if (panel.hidden) return;
+    quietReview = review;
+    review.timer = setTimeout(clearQuietReview, review.feed.asOf + reviewLifetime - Date.now());
+  }
+
+  // The synthetic reviews are local-only. They must not introduce a write
+  // path into a protected owner workspace, even on a stale bootstrap.
+  let memoryEpoch = 0;
+  function localMemoryOwner() {
+    const session = state.session, data = state.data;
+    return window.location?.protocol === 'http:' && window.location.hostname === '127.0.0.1' &&
+      session?.user?.role === 'owner' && !session.maintenance && !session.ownerWorkspace &&
+      !session.user.passwordChangeRequired && Date.parse(session.expiresAt) > Date.now() &&
+      data?.user?.role === 'owner' && !data.ownerWorkspace && !data.automaticWorkPaused &&
+      !data.user.passwordChangeRequired && data.user.active !== false &&
+      session.user.id && session.user.id === data.user.id && session.workspace?.id &&
+      session.workspace.id === data.workspace?.id && state.csrf && state.csrf === session.csrf && state.csrf === data.csrf;
+  }
+  // Decisions invalidate the review immediately, even if a write loses its response.
+  // Only another dashboard snapshot may restore it.
+  function invalidateReasoning(snapshot) {
+    if (snapshot !== state.data || !snapshot?.dashboard?.reasoningBrief) return;
+    snapshot.dashboard.reasoningBrief = null;
+    window.RunvaraDispatchMemoryUI?.renderReasoning?.($('#pulse-owner-reasoning'), null, document);
+    return true;
+  }
+  function clearMemoryViews() {
+    clearQuietReview();
+    memoryEpoch++;
+    window.RunvaraImprovementQueue?.mount($('#improvement-queue'), {currentOwner:()=>false});
+    window.RunvaraDispatchMemoryUI?.renderReasoning?.($('#pulse-owner-reasoning'), null, document);
+    window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), null, document);
+    window.RunvaraDispatchMemoryUI?.render($('#pulse-dispatch-memory'), null, document);
+    window.RunvaraDispatchMemoryUI?.renderStock($('#pulse-stock-memory'), null, document);
+  }
+
+  function memoryOwnerHandlers(feed) {
+    const snapshot=state.data,session=state.session,csrf=state.csrf,epoch=memoryEpoch;
+    const workspaceId=snapshot?.workspace?.id,userId=snapshot?.user?.id;
+    if(!localMemoryOwner()||feed?.mode!=='local_synthetic'||feed.ownerControls?.schema!=='business-memory-owner-controls/v1'||
+      !workspaceId||!userId||snapshot.user.role!=='owner'||session?.user?.role!=='owner'||
+      session.user.id!==userId||session.workspace?.id!==workspaceId||!csrf||session.csrf!==csrf)return undefined;
+    const current=()=>epoch===memoryEpoch&&localMemoryOwner()&&state.data===snapshot&&state.session===session&&state.csrf===csrf&&
+      state.session?.csrf===csrf&&state.data?.workspace?.id===workspaceId&&state.data?.user?.id===userId&&
+      state.data?.user?.role==='owner'&&state.session?.user?.role==='owner';
+    const refresh=async()=>{
+      const fresh=await request('/api/bootstrap',{isCurrent:current});
+      if(!current())return false;
+      if(fresh.workspace?.id!==workspaceId||fresh.user?.id!==userId||fresh.user?.role!=='owner'||
+        fresh.user?.active===false||fresh.user?.passwordChangeRequired||fresh.csrf!==csrf){
+        throw Object.assign(new Error('The refreshed owner workspace could not be verified. Reload before trying again.'),{code:'MEMORY_VIEW_CHANGED'});
+      }
+      state.data=fresh;renderAll();return true;
+    };
+    const write=async(action,input)=>{
+      if(!current())throw Object.assign(new Error('The owner workspace changed. Refresh before continuing.'),{code:'MEMORY_VIEW_CHANGED'});
+      invalidateReasoning(snapshot);
+      let result;
+      try {
+        result=await request('/api/business-memory/'+action,{method:'POST',body:JSON.stringify(input),isCurrent:current});
+      } catch(error) {
+        if(current()){
+          try {if(await refresh())showMessage(error.code==='MEMORY_CORRECTION_CONFLICT'?'The rule changed. Review the refreshed rule before correcting it.':
+            error.code==='MEMORY_RECONCILIATION_CONFLICT'?'The source or proposal changed. Review the refreshed evidence before continuing.':'The owner record was not confirmed. Check the refreshed memory before trying again.','error');}
+          catch {if(current())showMessage('The owner record could not be verified. Reload the Command Centre before trying again.','error');}
+        }
+        throw error;
+      }
+      if(!current())return result;
+      const saved={acknowledge:'Marked as reviewed. The action remains open; no approval or execution was granted.',
+        'correct-rule':'Owner correction saved. The previous rule remains in history.',
+        'propose-reconciliation':'Evidence review prepared. The source remains blocked until stronger evidence is verified.',
+        'review-reconciliation':'Proposal marked as reviewed. The source remains blocked; no approval or completion was granted.'};
+      if(await refresh())showMessage(result.changed===true?saved[action]:'No new owner record was saved. Review the refreshed evidence.');
+      return result;
+    };
+    return {isCurrent:current,acknowledge:input=>write('acknowledge',input),correctRule:input=>write('correct-rule',input),
+      proposeReconciliation:input=>write('propose-reconciliation',input),reviewReconciliation:input=>write('review-reconciliation',input)};
+  }
+
   function renderCommandPulse(dashboard) {
+    const snapshot=state.data, session=state.session, csrf=state.csrf, epoch=memoryEpoch;
+    const local = localMemoryOwner() ? dashboard : {};
+    const currentOwner=()=>Boolean(epoch===memoryEpoch && localMemoryOwner() && snapshot?.improvementQueueAvailable===true && snapshot===state.data &&
+      session===state.session && csrf && csrf===state.csrf && csrf===session?.csrf &&
+      snapshot.workspace?.id && snapshot.workspace.id===session?.workspace?.id && snapshot.user?.id &&
+      snapshot.user.id===session?.user?.id && snapshot.user.role==='owner' && session.user.role==='owner');
+    window.RunvaraImprovementQueue?.mount($('#improvement-queue'),{
+      currentOwner,workspaceId:snapshot?.workspace?.id,
+      load:()=>request('/api/improvements',{isCurrent:currentOwner}),
+      decide:(action,input)=>{
+        if (currentOwner() && invalidateReasoning(snapshot)) showMessage('Reload the page for an updated Business review.');
+        return request('/api/improvements/'+action,{method:'POST',body:JSON.stringify(input),isCurrent:currentOwner});
+      },
+      copy:text=>navigator.clipboard.writeText(text)
+    });
+    const review = currentOwner() && local.businessMemory?.mode === 'local_synthetic' &&
+      local.businessMemory.schema === 'business-memory-display/v1' ? local.reasoningBrief : null;
+    window.RunvaraDispatchMemoryUI?.renderReasoning?.($('#pulse-owner-reasoning'), review, document);
+    window.RunvaraDispatchMemoryUI?.renderMemory($('#pulse-business-memory'), local.businessMemory, document, memoryOwnerHandlers(local.businessMemory));
+    window.RunvaraDispatchMemoryUI?.render($('#pulse-dispatch-memory'), local.dispatchMemory, document);
+    window.RunvaraDispatchMemoryUI?.renderStock($('#pulse-stock-memory'), local.stockMemory, document);
     const snapshotAt = Date.parse(dashboard.generatedAt);
     $('#command-pulse-snapshot').textContent = Number.isFinite(snapshotAt) ?
       'Snapshot calculated ' + pulseTime.format(snapshotAt) + ' UTC · not a source sync' : 'Snapshot time unavailable';
@@ -4195,7 +4343,7 @@
   $('#sync-all-channels').addEventListener('click', async event => { const button = event.currentTarget; setBusy(button, true, 'Syncing…'); try { await request('/api/integrations/sync', { method: 'POST', body: '{}' }); await loadBootstrap({ migrate: false }); showMessage('All available commerce sources refreshed read-only.'); } catch (error) { showMessage(error.message, 'error'); } finally { setBusy(button, false); } });
   $('#refresh-all').addEventListener('click', async event => { const button = event.currentTarget; setBusy(button, true, 'Reloading...'); try { if (!state.session?.ownerWorkspace) await request('/api/integrations/sync', { method: 'POST', body: '{}' }); await loadBootstrap({ migrate: false }); showMessage(state.session?.ownerWorkspace ? 'Dashboard reloaded from retained records. No source sync ran.' : 'Operations data refreshed.'); } catch (error) { showMessage(error.message, 'error'); } finally { setBusy(button, false); if (state.session?.ownerWorkspace) applyOwnerWorkspaceControls(); } });
   $('#refresh-audit').addEventListener('click', event => { const button = event.currentTarget; setBusy(button, true, 'Refreshing…'); loadAudit().catch(error => showMessage(error.message, 'error')).finally(() => setBusy(button, false)); });
-  $('#logout').addEventListener('click', async () => { hideQuestions(); resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
+  $('#logout').addEventListener('click', async () => { hideQuestions(); clearMemoryViews(); resetSeoReview(); window.RunvaraConnections?.interruptContent('Signing out', true); resetObjectiveEditing(true); resetBusinessGraph(true); window.RunvaraOutcomes?.reset(); window.RunvaraActivity?.reset(); window.RunvaraBriefHistory?.reset(); pauseObjectiveReview('Signing out. Status checks paused.'); resetAutomationHistory(); try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { state.session = null; state.data = null; state.csrf = ''; showLogin(); } });
   $('#show-password-change').addEventListener('click', () => $('#account-password-form').classList.toggle('hidden'));
   $('#account-password-form').addEventListener('submit', async event => {
     questions?.reset();
@@ -4204,7 +4352,7 @@
     resetObjectiveEditing(true, true);
     resetBusinessGraph();
     event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button'); const error = form.querySelector('.form-error'); error.textContent = ''; setBusy(button, true, 'Updating…');
-    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); hideQuestions(); resetBusinessGraph(); state.session = payload; state.csrf = payload.csrf; resetSeoReview(); renderAiTeam(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
+    try { const payload = await request('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: form.currentPassword.value, newPassword: form.newPassword.value }) }); window.RunvaraConnections?.interruptContent('Password changed', true); window.RunvaraBriefHistory?.reset(); resetObjectiveEditing(true); hideQuestions(); clearMemoryViews(); resetBusinessGraph(); state.session = payload; state.csrf = payload.csrf; resetSeoReview(); renderAiTeam(); form.reset(); form.classList.add('hidden'); showMessage('Password updated and older sessions revoked.'); }
     catch (passwordError) { error.textContent = passwordError.message; }
     finally { setBusy(button, false); }
   });
