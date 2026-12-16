@@ -1,5 +1,6 @@
 import {createLiveSetup,LIVE_SETUP_PATH} from './lib/parcel2go-live-setup.mjs';
 import {createParcel2GoOwnerQuoteMount,isParcel2GoOwnerQuotePath} from './lib/parcel2go-owner-quote-mount.mjs';
+import {createParcel2GoTrackingOwnerMount,isParcel2GoTrackingPath,assertGenericTrackingDecisionAllowed} from './lib/parcel2go-tracking-owner.mjs';
 import {createEntryPreflight,ENTRY_PREFLIGHT_PATH} from './lib/parcel2go-entry-preflight.mjs';
 import {createWorkspaceLock} from './lib/workspace-lock.mjs';
 import {createLiveCredentialEntryController, LIVE_ENTRY_PATH} from './lib/parcel2go-live-entry-controller.mjs';
@@ -669,6 +670,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   const parcel2goEntryPreflight = createEntryPreflight({env,store});
   const parcel2goLiveEntry = createLiveCredentialEntryController({env,store,withWorkspaceLock});
   const parcel2goOwnerQuote = createParcel2GoOwnerQuoteMount({env,store,withWorkspaceLock});
+  const parcel2goTracking = createParcel2GoTrackingOwnerMount({env,store,withWorkspaceLock});
 
   async function mutate(auth, callback, { persist = true } = {}) {
     return withWorkspaceLock(auth.session.workspaceId, async () => {
@@ -1256,6 +1258,11 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
       const pathname = url.pathname;
       // Like private credential entry, this surface has its own exact quiet-mode
       // activation and owner boundary. It stays inside normal request tracking.
+      if (isParcel2GoTrackingPath(pathname)) {
+        if (!parcel2goTracking) { send(res,503,{error:'Tracking review disabled',code:'PARCEL2GO_TRACKING_DISABLED'},{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return; }
+        if (req.url !== pathname) { send(res,404,{error:'Unavailable'},{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return; }
+        await parcel2goTracking.handle(req,res);return;
+      }
       if (isParcel2GoOwnerQuotePath(pathname)) {
         if (!parcel2goOwnerQuote) { send(res,503,{error:'Owner quote disabled',code:'PARCEL2GO_OWNER_QUOTE_DISABLED'},{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return; }
         await parcel2goOwnerQuote.handle(req,res);return;
@@ -2668,6 +2675,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
             const approval = (state.approvals || []).find(item => item.id === approvalMatch[1]);
             if (!approval) throw Object.assign(new Error('Approval request not found'), { status: 404, code: 'APPROVAL_NOT_FOUND' });
             assertGenericQuoteDecisionAllowed(approval);
+            assertGenericTrackingDecisionAllowed(approval);
             if (isMaintenanceApproval(approval) && decision === 'approved') throw Object.assign(new Error('Maintenance test requests cannot be approved or executed'), { status: 403, code: 'MAINTENANCE_PILOT_EXECUTION_FORBIDDEN' });
             if (approval.type === 'protected_meta_production_publication') throw Object.assign(new Error('Review the exact retained image, caption and destination in the publication panel'), {status: 409, code: 'META_PRODUCTION_EXACT_CONSENT_REQUIRED'});
             if (approval.status !== 'pending') throw Object.assign(new Error('Approval already decided'), { status: 409, code: 'APPROVAL_ALREADY_DECIDED' });
@@ -3477,6 +3485,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
   });
   server.once('close', () => {
     shopifyRuntimeRenewal?.close();
+    parcel2goTracking?.close();
     parcel2goOwnerQuote?.close();
     startupPolicy.parcel2goQuoteWindow?.close();
     parcel2goLiveSetup?.close();
@@ -3492,6 +3501,7 @@ export function createPacksmartServer(customEnv = process.env, options = {}) {
     if (drainPromise) return drainPromise;
     draining = true;
     shopifyRuntimeRenewal?.close();
+    parcel2goTracking?.close();
     parcel2goOwnerQuote?.close();
     startupPolicy.parcel2goQuoteWindow?.close();
     parcel2goLiveSetup?.close();

@@ -49,6 +49,7 @@ import { addAudit } from './events.mjs';
 import { assertCatalogueImportPermit } from './shopify-catalogue-import.mjs';
 import { assertParcel2GoLivePersistencePermit } from './parcel2go-live-admission.mjs';
 import { assertParcel2GoQuoteReviewPersistencePermit } from './parcel2go-exact-approval.mjs';
+import { assertParcel2GoTrackingPersistencePermit } from './parcel2go-tracking-owner.mjs';
 import { parcel2GoWorkspaceFingerprint } from './parcel2go-workspace-fingerprint.mjs';
 import { assertParcel2GoPersistencePermit } from './parcel2go-sandbox.mjs';
 import { compactStateBytes, planCatalogueSaveCapacity, retainedConnectionSyncs, legacyBriefProjection } from './catalogue-save-capacity.mjs';
@@ -1150,16 +1151,17 @@ class SupabaseStore {
 
   async upsert(table, rows, conflict, options = {}, observation = {}) {
     if (!rows.length) return;
+    const { allowRetry = true, ...settings } = options;
     const requestOptions = {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify(rows),
-      ...options
+      ...settings
     };
     try {
       await this.request(`${table}?on_conflict=${encodeURIComponent(conflict)}`, requestOptions, observation);
     } catch (error) {
-      if (error.code !== 'SUPABASE_PERSISTENCE_FAILED' || error.httpStatus) throw error;
+      if (!allowRetry || options.signal?.aborted || error.code !== 'SUPABASE_PERSISTENCE_FAILED' || error.httpStatus) throw error;
       // Upserts are idempotent on the declared conflict key, so a single retry is
       // safe when the network outcome is unknown.
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -1422,12 +1424,15 @@ class SupabaseStore {
   // Share the same CAS/ambiguous-ack recovery for primary and reporting writes.
   // Every retry uses the original URL, body and revision fence. No business work
   // is repeated, and revision reads never hydrate the workspace snapshot.
-  async commitRevision(workspaceId, nextRevision, expectedRevision, path, options, { primary = true, allowRetry = true } = {}) {
+  async commitRevision(workspaceId, nextRevision, expectedRevision, path, options, { primary = true, allowRetry = true, requireAcknowledgement = false } = {}) {
     const operation = primary ? 'state_commit' : 'reporting_commit';
     const retryPrefix = primary ? 'primary' : 'reporting';
     let rows;
     try { rows = await this.scopedRequest(workspaceId, operation, path, options); }
     catch (error) {
+      // A tracking reservation must be acknowledged by this exact PATCH. A
+      // later revision read may reconcile history, but cannot authorize HTTP.
+      if (requireAcknowledgement) throw error;
       if (error.databaseCode === '57014' && allowRetry) {
         // PostgreSQL cancelled this statement. Retry the same revision-guarded
         // write once; do not repeat any provider operation or business callback.
@@ -1474,7 +1479,7 @@ class SupabaseStore {
     }, { primary: false });
   }
 
-  async commit(workspaceId, state, expectedRevision, existing, { primary = true, allowRetry = true, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit } = {}) {
+  async commit(workspaceId, state, expectedRevision, existing, { primary = true, allowRetry = true, requireAcknowledgement = false, signal, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit } = {}) {
     try {
       const stateBytes = Buffer.byteLength(JSON.stringify(state));
       this.telemetry.stateBytes = stateBytes;
@@ -1523,8 +1528,8 @@ class SupabaseStore {
       } else if (existing) {
         const revisionFilter = expectedRevision ? `eq.${encodeURIComponent(expectedRevision)}` : 'is.null';
         const path = `saas_workspace_state?workspace_id=eq.${encodeURIComponent(workspaceId)}&state->>_revision=${revisionFilter}&select=workspace_id`;
-        const options = { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(record) };
-        await this.commitRevision(workspaceId, state._revision, expectedRevision, path, options, { primary, allowRetry });
+        const options = { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(record), ...(signal ? { signal } : {}) };
+        await this.commitRevision(workspaceId, state._revision, expectedRevision, path, options, { primary, allowRetry, requireAcknowledgement });
       } else {
         // Atomically create the FK parent, unique login identity and primary state.
         try {
@@ -1587,7 +1592,7 @@ class SupabaseStore {
     }
   }
 
-  async archiveHistory(workspaceId, collection, records, checkArchive = () => {}) {
+  async archiveHistory(workspaceId, collection, records, checkArchive = () => {}, requestOptions = {}) {
     if (!records.length) return;
     // Automation run IDs are mutable identities, not immutable version keys.
     // All automation snapshots must use the content-addressed retention writer.
@@ -1602,12 +1607,12 @@ class SupabaseStore {
     }));
     for (let offset = 0; offset < rows.length; offset += 200) {
       checkArchive();
-      await this.upsert('runvara_history', rows.slice(offset, offset + 200), 'workspace_id,collection,record_id', {}, { workspaceId, operation: 'archive_write' });
+      await this.upsert('runvara_history', rows.slice(offset, offset + 200), 'workspace_id,collection,record_id', requestOptions, { workspaceId, operation: 'archive_write' });
       checkArchive();
     }
   }
 
-  async archiveAutomationVersions(plan, checkArchive = () => {}) {
+  async archiveAutomationVersions(plan, checkArchive = () => {}, requestOptions = {}) {
     const acknowledgedArchives = [];
     for (const batch of plan.archiveBatches) {
       // The pure planner bounds both row count and exact serialized body bytes.
@@ -1629,7 +1634,7 @@ class SupabaseStore {
       }
       checkArchive();
       await this.upsert('runvara_history', rows, 'workspace_id,collection,record_id', {
-        headers: { Prefer:'resolution=ignore-duplicates,return=minimal' }
+        ...requestOptions, headers: { Prefer:'resolution=ignore-duplicates,return=minimal' }
       }, { workspaceId: plan.workspaceId, operation: 'archive_write' });
       checkArchive();
       // A successful immutable insert/ignore confirms this exact content key.
@@ -1639,7 +1644,7 @@ class SupabaseStore {
     return acknowledgedArchives;
   }
 
-  async archiveAndCompact(workspaceId, state, automationPlan, checkArchive = () => {}) {
+  async archiveAndCompact(workspaceId, state, automationPlan, checkArchive = () => {}, requestOptions = {}) {
     const audit = state.audit || [];
     const archivedAudit = audit.slice(SUPABASE_EMBEDDED_AUDIT_LIMIT);
     if (archivedAudit.length) {
@@ -1652,24 +1657,24 @@ class SupabaseStore {
           actor: event.actor,
           detail: event.detail || {},
           created_at: event.createdAt
-        })), 'id', {}, { workspaceId, operation: 'archive_write' });
+        })), 'id', requestOptions, { workspaceId, operation: 'archive_write' });
         checkArchive();
       }
     }
 
     const workRecords = state.workRecords || [];
-    await this.archiveHistory(workspaceId, 'workRecords', workRecords.slice(SUPABASE_WORK_RECORD_LIMIT), checkArchive);
+    await this.archiveHistory(workspaceId, 'workRecords', workRecords.slice(SUPABASE_WORK_RECORD_LIMIT), checkArchive, requestOptions);
     state.workRecords = workRecords.slice(0, SUPABASE_WORK_RECORD_LIMIT);
 
     const {kept:keptSyncs,archived:archivedSyncs} = retainedConnectionSyncs(state,SUPABASE_CONNECTION_SYNC_LIMIT);
-    await this.archiveHistory(workspaceId, 'connectionSyncs', archivedSyncs, checkArchive);
+    await this.archiveHistory(workspaceId, 'connectionSyncs', archivedSyncs, checkArchive, requestOptions);
     state.connectionSyncs = keptSyncs;
 
     const agentRuns = state.agentRuns || [];
-    await this.archiveHistory(workspaceId, 'agentRuns', agentRuns.slice(SUPABASE_AGENT_RUN_LIMIT), checkArchive);
+    await this.archiveHistory(workspaceId, 'agentRuns', agentRuns.slice(SUPABASE_AGENT_RUN_LIMIT), checkArchive, requestOptions);
     state.agentRuns = agentRuns.slice(0, SUPABASE_AGENT_RUN_LIMIT);
 
-    const acknowledgedArchives = automationPlan ? await this.archiveAutomationVersions(automationPlan, checkArchive) : [];
+    const acknowledgedArchives = automationPlan ? await this.archiveAutomationVersions(automationPlan, checkArchive, requestOptions) : [];
 
     const briefs = state.dailyBriefs || [];
     const keepBriefs = briefs.slice(0, SUPABASE_DAILY_BRIEF_LIMIT);
@@ -1684,7 +1689,7 @@ class SupabaseStore {
           // its retained pointer. Never turn a missing archive into stub data,
           // or rewrite an original-ID row from a potentially stale reread.
           checkArchive();
-          await this.readLegacyBriefArchive(workspaceId, brief.id, brief.archive);
+          await this.readLegacyBriefArchive(workspaceId, brief.id, brief.archive, requestOptions);
           checkArchive();
         } else assertBriefArchiveReference(brief.archive, workspaceId, brief.id);
         continue;
@@ -1697,7 +1702,7 @@ class SupabaseStore {
         metrics: brief,
         logic: brief.logic || 'deterministic-v1',
         created_at: brief.generatedAt || new Date().toISOString()
-      }], 'id', {}, { workspaceId, operation: 'archive_write' });
+      }], 'id', requestOptions, { workspaceId, operation: 'archive_write' });
       checkArchive();
     }
     state.dailyBriefs = keepBriefs;
@@ -1705,9 +1710,14 @@ class SupabaseStore {
     return acknowledgedArchives;
   }
 
-  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit, catalogueImportPermit, shopifyTokenPermit, parcel2goPermit, parcel2goLivePermit, parcel2goReviewPermit, shopifyRuntimeRenewalPermit } = {}) {
+  async save(workspaceId, state, { ownedSnapshot = false, beforeCommit, beforeEffects, protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit, catalogueImportPermit, shopifyTokenPermit, parcel2goPermit, parcel2goLivePermit, parcel2goReviewPermit, parcel2goTrackingPermit, shopifyRuntimeRenewalPermit } = {}) {
     assertWorkspace(workspaceId, state);
     let catalogueCapacityContext;
+    if (parcel2goTrackingPermit !== undefined) {
+      if ([parcel2goReviewPermit,parcel2goLivePermit,parcel2goPermit,catalogueImportPermit,shopifyTokenPermit,protectedContentCommit,protectedOrderRecovery,protectedMetaCommit,contentPilotPermit,shopifyRuntimeRenewalPermit].some(value=>value!==undefined)) throw Object.assign(new Error('Mixed persistence capabilities'), {code:'PARCEL2GO_TRACKING_PERSISTENCE_INVALID'});
+      catalogueCapacityContext=assertParcel2GoTrackingPersistencePermit(parcel2goTrackingPermit,workspaceId,state);
+      ownedSnapshot=true;
+    }
     if (shopifyRuntimeRenewalPermit !== undefined) {
       if ([parcel2goReviewPermit,parcel2goLivePermit,parcel2goPermit,catalogueImportPermit,shopifyTokenPermit,protectedContentCommit,protectedOrderRecovery,protectedMetaCommit,contentPilotPermit].some(v=>v!==undefined)) throw Object.assign(new Error('Mixed persistence capabilities'),{code:'SHOPIFY_RUNTIME_PERSISTENCE_INVALID'});
       catalogueCapacityContext=assertShopifyRuntimeRenewalPermit(shopifyRuntimeRenewalPermit,workspaceId,state);
@@ -1733,7 +1743,8 @@ class SupabaseStore {
       assertShopifyTokenPermit(shopifyTokenPermit,workspaceId,state);
       ownedSnapshot = true;
     }
-    const narrowConnectionCommit = catalogueImportPermit || shopifyTokenPermit || parcel2goPermit || parcel2goLivePermit || parcel2goReviewPermit || shopifyRuntimeRenewalPermit;
+    const trackingIO = parcel2goTrackingPermit !== undefined ? { signal: catalogueCapacityContext.signal, allowRetry: false } : {};
+    const narrowConnectionCommit = catalogueImportPermit || shopifyTokenPermit || parcel2goPermit || parcel2goLivePermit || parcel2goReviewPermit || parcel2goTrackingPermit || shopifyRuntimeRenewalPermit;
     if (catalogueImportPermit !== undefined) {
       if (protectedContentCommit || protectedOrderRecovery || protectedMetaCommit || contentPilotPermit) throw Object.assign(new Error('Mixed persistence capabilities'), {code:'SHOPIFY_CATALOGUE_PERSISTENCE_PERMIT_INVALID'});
       catalogueCapacityContext = assertCatalogueImportPermit(catalogueImportPermit, workspaceId, state);
@@ -1801,11 +1812,11 @@ class SupabaseStore {
       briefArchives: Boolean(briefPlan?.candidates.length) });
     // Reuse the existing synchronous owner/deadline validator around each
     // Parcel2Go archive IO. Already-dispatched writes can still settle late.
-    const checkArchive = parcel2goLivePermit !== undefined || parcel2goReviewPermit !== undefined || shopifyRuntimeRenewalPermit !== undefined ? () => assertCurrent(upgraded) : () => {};
+    const checkArchive = parcel2goLivePermit !== undefined || parcel2goReviewPermit !== undefined || parcel2goTrackingPermit !== undefined || shopifyRuntimeRenewalPermit !== undefined ? () => assertCurrent(upgraded) : () => {};
     // Archive append-only operational histories before compacting existing hot state.
     // New workspaces have no parent FK row yet and start below retention limits.
     let acknowledgedArchives = [];
-    if (existing) acknowledgedArchives = await this.archiveAndCompact(workspaceId, upgraded, automationPlan, checkArchive);
+    if (existing) acknowledgedArchives = await this.archiveAndCompact(workspaceId, upgraded, automationPlan, checkArchive, trackingIO);
     else {
       upgraded.audit = (upgraded.audit || []).slice(0, SUPABASE_EMBEDDED_AUDIT_LIMIT);
       upgraded.workRecords = (upgraded.workRecords || []).slice(0, SUPABASE_WORK_RECORD_LIMIT);
@@ -1822,7 +1833,7 @@ class SupabaseStore {
         // One snapshot per request also avoids the gateway's bulk payload limit.
         checkArchive();
         await this.upsert('operations_briefs', [{ id: brief.id, workspace_id: workspaceId, summary: brief.summary,
-          metrics: brief, logic: brief.logic || 'deterministic-v1', created_at: brief.generatedAt }], 'id', {}, { workspaceId, operation: 'archive_write' });
+          metrics: brief, logic: brief.logic || 'deterministic-v1', created_at: brief.generatedAt }], 'id', trackingIO, { workspaceId, operation: 'archive_write' });
         checkArchive();
         briefs.push(legacyBriefProjection(brief));
       }
@@ -1837,12 +1848,12 @@ class SupabaseStore {
         checkArchive();
         try {
           await this.upsert('operations_briefs', [candidate.row], 'id', {
-            headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+            ...trackingIO, headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
             maxResponseBytes: BRIEF_HISTORY_READ_MAX_BYTES
           }, { workspaceId, operation: 'archive_write' });
           checkArchive();
           assertBriefHistoryPlanCurrent(briefPlan);
-          await this.readBriefArchive(workspaceId, candidate.row.metrics.id, candidate.reference);
+          await this.readBriefArchive(workspaceId, candidate.row.metrics.id, candidate.reference, trackingIO);
           checkArchive();
           verifiedCandidates.push(candidate);
         } catch (error) {
@@ -1869,14 +1880,25 @@ class SupabaseStore {
     if (briefPlan?.candidates.length) assertBriefHistoryPlanCurrent(briefPlan);
     // Bookkeeping/retention can add nodes after permit validation. Never commit
     // a Parcel2Go snapshot that its exact reader cannot safely read back.
-    if (parcel2goLivePermit !== undefined || parcel2goReviewPermit !== undefined) parcel2GoWorkspaceFingerprint(upgraded);
+    if (parcel2goLivePermit !== undefined || parcel2goReviewPermit !== undefined || parcel2goTrackingPermit !== undefined) parcel2GoWorkspaceFingerprint(upgraded);
     assertCurrent(upgraded);
     if(catalogueCapacity && compactStateBytes(upgraded)>catalogueCapacity.maximumCandidateBytes) {
       // This is after possible archives, so deliberately NOT a branded
       // pre-effect rejection. Preserve the importer's uncertain-outcome path.
       throw Object.assign(new Error('Catalogue capacity plan changed.'),{code:'SHOPIFY_CATALOGUE_CAPACITY_PLAN_CHANGED'});
     }
-    const protectedResult = await this.commit(workspaceId, upgraded, expectedRevision, existing, { protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit, allowRetry: !narrowConnectionCommit });
+    let protectedResult;
+    try {
+      protectedResult = await this.commit(workspaceId, upgraded, expectedRevision, existing, { protectedContentCommit, protectedOrderRecovery, protectedMetaCommit, contentPilotPermit, allowRetry: !narrowConnectionCommit, requireAcknowledgement: parcel2goTrackingPermit !== undefined, signal: trackingIO.signal });
+      if (parcel2goTrackingPermit !== undefined) assertCurrent(upgraded);
+    } finally {
+      // An unacknowledged tracking write may already be durable. Never retain
+      // an older cached predecessor, including when cancellation follows commit.
+      if (parcel2goTrackingPermit !== undefined) {
+        this.invalidateSchedulerCache(workspaceId); this.mirrorRevisions.delete(workspaceId);
+        for (const key of this.mirrorDigests.keys()) if (key.startsWith(`${workspaceId}:`)) this.mirrorDigests.delete(key);
+      }
+    }
     if (narrowConnectionCommit) {
       // Do not mirror orders/customer/reporting records as a side effect of a
       // narrow admitted save. Reporting is explicitly pending. No write replay.
@@ -1967,22 +1989,22 @@ class SupabaseStore {
     return user ? { ...user, workspaceId: rows[0].workspace_id } : null;
   }
 
-  async readBriefArchive(workspaceId, briefId, reference) {
+  async readBriefArchive(workspaceId, briefId, reference, requestOptions = {}) {
     assertBriefArchiveReference(reference, workspaceId, briefId);
     let rows;
     try {
       rows = await this.scopedRequest(workspaceId, 'archive_read', `operations_briefs?workspace_id=eq.${encodeURIComponent(workspaceId)}&id=eq.${encodeURIComponent(reference.archiveId)}&select=id,workspace_id,metrics&limit=2`,
-        { maxResponseBytes: BRIEF_HISTORY_READ_MAX_BYTES });
+        { ...requestOptions, maxResponseBytes: BRIEF_HISTORY_READ_MAX_BYTES });
     } catch (error) { throw briefArchiveError(error.code === 'SUPABASE_RESPONSE_TOO_LARGE' ? 'BRIEF_ARCHIVE_TOO_LARGE' : 'BRIEF_ARCHIVE_UNAVAILABLE'); }
     return verifyBriefArchiveRow(rows, reference, workspaceId, briefId);
   }
 
-  async readLegacyBriefArchive(workspaceId, briefId, reference) {
+  async readLegacyBriefArchive(workspaceId, briefId, reference, requestOptions = {}) {
     if (!isLegacyBriefArchiveReference(reference, briefId)) throw briefArchiveError('BRIEF_ARCHIVE_REFERENCE_INVALID');
     let rows;
     try {
       rows = await this.scopedRequest(workspaceId, 'archive_read', `operations_briefs?workspace_id=eq.${encodeURIComponent(workspaceId)}&id=eq.${encodeURIComponent(briefId)}&select=id,workspace_id,metrics&limit=2`,
-        { maxResponseBytes: BRIEF_HISTORY_LEGACY_READ_MAX_BYTES });
+        { ...requestOptions, maxResponseBytes: BRIEF_HISTORY_LEGACY_READ_MAX_BYTES });
     } catch (error) { throw briefArchiveError(error.code === 'SUPABASE_RESPONSE_TOO_LARGE' ? 'BRIEF_ARCHIVE_TOO_LARGE' : 'BRIEF_ARCHIVE_UNAVAILABLE'); }
     return verifyLegacyBriefArchiveRow(rows, workspaceId, briefId);
   }

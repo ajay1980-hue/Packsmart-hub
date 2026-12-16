@@ -8,6 +8,7 @@ import {previewRetainedOrderMemory} from './business-memory.mjs';
 import {MEMORY_ORDER_SOURCE_LIMIT} from './business-memory-order-source.mjs';
 import {validateRetainedShopifyOrderState} from './shopify-order-source.mjs';
 import {buildOwnerReasoning} from './owner-reasoning.mjs';
+import {minimizeCarrierContext} from './business-memory-live-carrier-source.mjs';
 import {WORK_STATUSES} from './events.mjs';
 
 function enrolled(state) {
@@ -103,14 +104,23 @@ export function quietBusinessReview(auth, now = Date.now()) {
         !enrolled(state)) return null;
     const dispatchJobs = countDispatchJobs(state.workRecords, now);
     if (dispatchJobs === null) return null;
-    // Only the current orders supply observations. Never admit a stored
-    // comparison or a rehearsal journal as independent payment or scan proof.
+    // Orders supply the detached journal. Independently validated carrier
+    // receipts supply separate observations; rehearsals never provide scan proof.
     const input = {workspace:state.workspace, orders:state.orders, channelData:state.channelData,
       workRecords:state.workRecords, improvementReviewAudit:state.improvementReviewAudit,
       improvementFindings:state.improvementFindings};
     const data = retainedSource(input, now);
     if (!data) return null;
-    const brief = buildOwnerReasoning({...input, businessMemory:data.journal}, session.workspaceId, now);
+    const reasoningInput = {...input, businessMemory:data.journal};
+    if (state.channelData?.parcel2go?.tracking !== undefined) {
+      // Preserve colliding approval IDs for fail-closed validation, while
+      // unrelated approvals and encrypted credential envelopes stay out.
+      const ids = new Set(Array.isArray(state.approvals)
+        ? state.approvals.filter(a => a?.type === 'protected_parcel2go_tracking').map(a => a.id) : []);
+      reasoningInput.approvals = Array.isArray(state.approvals) ? state.approvals.filter(a => ids.has(a?.id)) : state.approvals;
+      reasoningInput.carrierContext = minimizeCarrierContext(state, session.workspaceId);
+    }
+    const brief = buildOwnerReasoning(reasoningInput, session.workspaceId, now);
     if (brief.coverage === 'unavailable') return null;
     const source = {retained:data.retained, lastReadAt:data.lastReadAt, dispatchJobs};
     const checks = [orderCheck(source, state.integrationStatus?.shopify, now)];
