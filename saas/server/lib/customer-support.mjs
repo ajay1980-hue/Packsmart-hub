@@ -59,12 +59,31 @@ export function normalizeOrderRef(value){
   return clean(value,80).replace(/^order\s*/i,'').replace(/^#/,'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,48);
 }
 
+const replacementParcel = /\b(?:replacements?|re[- ]?ship(?:ments?|ped|ping)?|re[- ]?sen[dt]|(?:second|2nd|another|other)\s+(?:parcel|package|shipment|delivery|box|one)|(?:sent|shipped|posted)\s+again)\b/;
+const parcelProgress = /\b(?:track(?:ing)?|status|where(?:['’]s| is| are)|eta|due|arriv(?:e[sd]?|al|ing)|ship(?:ped|ping)?|post(?:ed|ing)?|sent|deliver(?:ed|y)?|on (?:its|the) way|in transit|re[- ]?shipped|(?:been|you)\s+re[- ]?sent)\b/;
+const parcelFollowUp = /\b(?:what|how) about (?:my|our|the|that) (?:replacement|other (?:parcel|one)|second (?:parcel|one))[?!.]*$/;
+const unclearParcel = /\b(?:where is it|where are they)(?: now)?[?!.]*$|\b(?:has it|is it|was it) (?:been )?(?:shipped|dispatched|delivered|posted|sent|in transit|on its way)\b/;
+
+function asksAboutWholeOrder(value){
+  // Keep the whole question. A second clause can change which parcel the shopper means.
+  const question=value.replace(/’/g,"'").replace(/\s+/g,' ')
+    .replace(/^(?:(?:hi|hello)[, ]+)?(?:please )?/,'')
+    .replace(/[?!.]+$/,'').replace(/,? please$/,'')
+    .replace(/\b(?:(?:my|our|the|this) )?(?:original )?order\b/,'order');
+  return /^(?:where(?: is|'s)|(?:can (?:i|you) |could you )?track) order$/.test(question) ||
+    /^(?:has|was|is) order (?:been )?(?:shipped|dispatched|posted|delivered|in transit|on its way)$/.test(question) ||
+    /^(?:order (?:status|tracking)|(?:what(?: is|'s) |check )?(?:the )?status of order|when will order arrive)$/.test(question);
+}
+
 export function classifySupportIntent(message){
   const value=clean(message,1200).toLowerCase();
   if(!value)return 'empty';
   if(/change.*address|cancel.*order|complaint|damaged|missing|wrong item|chargeback/.test(value))return 'escalate';
-  if(/where.*order|track.*order|order.*track|delivery.*order|has.*shipped|dispatch/.test(value))return 'order_status';
   if(/return|refund|send.*back/.test(value))return 'returns';
+  if(asksAboutWholeOrder(value))return 'order_status';
+  const otherTrackingQuestion=/where.*order|track.*order|order.*track|delivery.*order|has.*shipped|dispatch/.test(value);
+  if(replacementParcel.test(value)&&(otherTrackingQuestion||parcelProgress.test(value)||parcelFollowUp.test(value)))return 'replacement_status';
+  if(otherTrackingQuestion||unclearParcel.test(value))return 'clarify_parcel';
   if(/deliver|shipping|postage|courier|how long/.test(value))return 'delivery';
   if(/stock|available|availability|sold out|in stock/.test(value))return 'stock';
   if(/vat|invoice|receipt|business account|trade/.test(value))return 'business';
@@ -77,25 +96,32 @@ function orderRefs(order){
     .map(normalizeOrderRef).filter(Boolean);
 }
 
+// Shopify fulfilment and shipment codes can coexist in the saved status aliases.
+// A fulfilment code on its own reports only what the shop recorded.
+const orderStatusGroups = [
+  {fulfilment:['fulfilled'], fulfilmentLabel:'marked fulfilled in Shopify', explicit:['shipped','in_transit'], label:'dispatched'},
+  {fulfilment:['partial','partially_fulfilled'], fulfilmentLabel:'marked partially fulfilled in Shopify', explicit:['partially_shipped','partially_dispatched'], label:'partially dispatched'},
+  {fulfilment:['unfulfilled'], fulfilmentLabel:'marked unfulfilled in Shopify', explicit:['unshipped'], label:'not yet dispatched'},
+  {fulfilment:[], explicit:['delivered'], label:'delivered'},
+  {fulfilment:[], explicit:['cancelled','canceled'], label:'cancelled'}
+];
+
 function orderStatus(order){
   const aliases=['fulfillmentStatus','fulfilmentStatus','displayFulfillmentStatus'];
   const statuses=[];
   for(const key of aliases){
     const raw=order?.[key];
     if(raw===undefined||raw===null||raw==='')continue;
-    if(typeof raw!=='string'||raw.length>80)return 'not yet confirmed';
+    if(typeof raw!=='string'||raw.length>80)return null;
     const value=raw.trim().toLowerCase().replace(/[\s-]+/g,'_');
-    if(!value)continue;
-    // Compare every provided alias by exact status semantics, never financial state.
-    const status=value==='delivered'?'delivered'
-      :['fulfilled','shipped','in_transit'].includes(value)?'dispatched'
-      :['partial','partially_fulfilled','partially_shipped','partially_dispatched'].includes(value)?'partially dispatched'
-      :['cancelled','canceled'].includes(value)?'cancelled'
-      :['unfulfilled','unshipped'].includes(value)?'not yet dispatched':null;
-    if(!status)return 'not yet confirmed';
-    statuses.push(status);
+    if(value)statuses.push(value);
   }
-  return statuses.length&&new Set(statuses).size===1?statuses[0]:'not yet confirmed';
+  if(!statuses.length)return null;
+  const group=orderStatusGroups.find(({fulfilment,explicit})=>
+    statuses.every(value=>fulfilment.includes(value)||explicit.includes(value)));
+  if(!group)return null;
+  const fulfilmentOnly=statuses.every(value=>group.fulfilment.includes(value));
+  return {label:fulfilmentOnly?group.fulfilmentLabel:group.label,fulfilmentOnly};
 }
 
 export function findCustomerOrder(orders,{orderNumber,email}={}){
@@ -117,13 +143,17 @@ export function buildSupportReply(state,input={}){
   const email=clean(input.email,254).toLowerCase();
 
   if(intent==='empty')return {intent,reply:'Hi! How can I help with your Packsmart order or packaging today?',needsHuman:false,needsOrderDetails:false};
+  if(intent==='replacement_status')return {intent,reply:"I can't verify tracking for that parcel here. Please contact Packsmart with your order number and tell the team which parcel you mean.",needsHuman:true,needsOrderDetails:false};
+  if(intent==='clarify_parcel')return {intent,reply:'Which parcel do you mean? For the original order, ask “Where is my order?” For a replacement or another parcel, contact Packsmart with your order number.',needsHuman:true,needsOrderDetails:false};
   if(intent==='order_status'){
     if(!orderNumber||!email)return {intent,reply:'Enter your order number and checkout email to check the saved order status. Do not send payment details or passwords.',needsHuman:false,needsOrderDetails:true};
     const order=findCustomerOrder(state?.orders,{orderNumber,email});
     if(!order)return {intent,reply:"I couldn't safely match that order number and email. Please contact Packsmart through the store's contact page. This chat has not sent a message to the team.",needsHuman:true,needsOrderDetails:false};
     const status=orderStatus(order);
-    let reply=`The saved status for order ${normalizeOrderRef(order.name||orderNumber)} is **${status}**. This is not a live carrier check and may have changed.`;
-    const uncertain=status==='not yet confirmed';
+    let reply=`The saved status for order ${normalizeOrderRef(order.name||orderNumber)} is **${status?.label??'not yet confirmed'}**.`;
+    if(status?.fulfilmentOnly)reply+=' Carrier collection is unconfirmed in this record.';
+    reply+=' This is not a live carrier check and may have changed.';
+    const uncertain=status===null;
     if(uncertain)reply+=" Contact Packsmart through the store's contact page to confirm. This chat has not sent a message to the team.";
     const tracking=safeTrackingUrl(order.statusPageUrl);
     if(tracking)reply+=` For updates, open your store order-status page: ${tracking}`;

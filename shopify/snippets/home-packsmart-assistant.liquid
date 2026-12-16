@@ -10,16 +10,17 @@
     <div class="ps-support__messages" data-ps-messages aria-live="polite">
       <p class="ps-support__message is-assistant">Hi! I can help with order tracking, delivery, returns, stock, VAT and pack sizes.</p>
     </div>
-    <form class="ps-support__form" data-ps-support-form>
-      <div class="ps-support__verify" data-ps-order-fields hidden>
-        <label>Order number<input name="orderNumber" autocomplete="off" maxlength="48" placeholder="#1001"></label>
-        <label>Checkout email<input name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"></label>
-      </div>
-      <label class="visually-hidden" for="PacksmartSupportMessage">Message</label>
-      <div class="ps-support__composer">
+    <div class="ps-support__form">
+      <form class="ps-support__verify" data-ps-order-fields hidden>
+        <label>Order number<input name="orderNumber" autocomplete="off" maxlength="48" placeholder="#1001" required disabled></label>
+        <label>Checkout email<input name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required disabled></label>
+        <button type="submit" disabled>Check order</button>
+      </form>
+      <form class="ps-support__composer" data-ps-support-form>
+        <label class="visually-hidden" for="PacksmartSupportMessage">Message</label>
         <input id="PacksmartSupportMessage" name="message" maxlength="1200" autocomplete="off" placeholder="Where is my order?" required>
         <button type="submit">Send</button>
-      </div>
-    </form>
+      </form>
+    </div>
   </section>
 </aside>

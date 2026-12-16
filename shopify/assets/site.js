@@ -368,44 +368,89 @@ function packsmartSupport(){
   const messages=root.querySelector('[data-ps-messages]');
   const orderFields=root.querySelector('[data-ps-order-fields]');
   const message=form?.elements?.message;
+  const send=form.querySelector('button[type="submit"]');
   const endpoint='https://packsmart-ops.onrender.com/api/public/support';
+  let orderQuestion='';
+  let activeRequest=null;
+
+  function setOrderQuestion(value){
+    orderQuestion=value;
+    orderFields.reset();
+    orderFields.hidden=!value;
+    for(const field of orderFields.elements)field.disabled=!value;
+  }
 
   function setOpen(value){
     panel.hidden=!value;
     open.setAttribute('aria-expanded',String(value));
-    if(value)message?.focus();
+    if(value){
+      message.focus();
+    }else{
+      activeRequest?.abort();
+      activeRequest=null;
+      setOrderQuestion('');
+      send.disabled=false;
+      open.focus();
+    }
   }
-  function addMessage(value,who){
+  function addMessage(value,who,offerContact=false){
     const p=document.createElement('p');
     p.className='ps-support__message '+(who==='user'?'is-user':'is-assistant');
-    const parts=String(value||'').split(/(https:\/\/[^\s]+)/g);
+    const parts=who==='user'?[value]:String(value||'').split(/(https:\/\/[^\s]+)/g);
     parts.forEach(part=>{
-      if(/^https:\/\//.test(part)){
+      if(who!=='user'&&/^https:\/\//.test(part)){
         const a=document.createElement('a');a.href=part;a.target='_blank';a.rel='noopener';a.textContent='Track order';p.append(a);
       }else p.append(document.createTextNode(part.replace(/\*\*/g,'')));
     });
+    if(offerContact){
+      const link=document.createElement('a');
+      link.href='mailto:sales@packsmartsolutions.com';
+      link.textContent='Email Packsmart';
+      p.append(' ',link);
+    }
     messages.append(p);
     messages.scrollTop=messages.scrollHeight;
   }
   open?.addEventListener('click',()=>setOpen(panel.hidden));
   close?.addEventListener('click',()=>setOpen(false));
-  form?.addEventListener('submit',async event=>{
-    event.preventDefault();
-    const value=message.value.trim();
-    if(!value)return;
-    const payload={message:value,orderNumber:form.elements.orderNumber?.value||'',email:form.elements.email?.value||''};
-    addMessage(value,'user');message.value='';
-    const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
+  async function ask(payload){
+    const request=new AbortController();
+    activeRequest=request;
+    setOrderQuestion('');
+    send.disabled=true;
     try{
-      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:request.signal});
       if(!response.ok)throw new Error('Support unavailable');
       const result=await response.json();
-      orderFields.hidden=!result.needsOrderDetails;
-      addMessage(result.reply,'assistant');
-      if(result.needsHuman)addMessage('I’ve flagged that this needs a human decision. You can also email sales@packsmartsolutions.com if it is urgent.','assistant');
-    }catch(error){
-      addMessage('Sorry — instant support is temporarily unavailable. Please email sales@packsmartsolutions.com and we’ll pick it up.','assistant');
-    }finally{submit.disabled=false;message.focus();}
+      if(request.signal.aborted)return;
+      if(typeof result?.reply!=='string'||!result.reply.trim())throw new Error('Support unavailable');
+      addMessage(result.reply,'assistant',result.needsHuman===true);
+      if(result.needsOrderDetails===true)setOrderQuestion(payload.message);
+    }catch{
+      if(!request.signal.aborted)addMessage('Instant support is temporarily unavailable. You can contact the team directly.','assistant',true);
+    }finally{
+      if(activeRequest===request){
+        activeRequest=null;
+        send.disabled=false;
+        (orderQuestion?orderFields.elements.orderNumber:message).focus();
+      }
+    }
+  }
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const value=message.value.trim();
+    if(activeRequest||!value)return;
+    addMessage(value,'user');
+    message.value='';
+    ask({message:value});
+  });
+  orderFields.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(activeRequest||!orderQuestion)return;
+    const orderNumber=orderFields.elements.orderNumber.value.trim();
+    const email=orderFields.elements.email.value.trim();
+    if(!orderNumber||!email)return;
+    ask({message:orderQuestion,orderNumber,email});
   });
 }
 document.addEventListener('DOMContentLoaded',packsmartSupport);

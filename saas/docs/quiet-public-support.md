@@ -23,7 +23,13 @@ Generic questions and incomplete order requests perform no database operation. A
 
 PostgREST projects the saved orders collection, so its records pass through the trusted server before a field allowlist strips unrelated order data. It does not fetch workspace users, connections, credentials, audit or other collections. Only a unique Shopify order-reference plus normalized email-hash match may produce an order response. Ambiguous matches fail closed. This is possession of order details, not a full authenticated customer session. Status-page links are returned only after a match and only for the existing allowlisted HTTPS store origins without URL credentials. Unknown link hosts are omitted.
 
-The responder labels status as saved information, not a live carrier or inventory query. There is no ticket creation, outbound message, refund or order edit. Human-needed replies explicitly direct the customer to contact Packsmart themselves. The frontend must render replies safely and must not imply a message was delivered. Its separately managed contact link and unavailable/CORS-error fallback need storefront verification.
+The responder labels status as saved information, not a live carrier or inventory query. A Shopify fulfilment flag tells the shopper how the store marked the order. The reply reports dispatch only when the saved status explicitly records shipment and all supplied status fields agree. There is no ticket creation, outbound message, refund or order edit. Human-needed replies explicitly direct the customer to contact Packsmart themselves. The frontend must render replies safely and must not imply a message was delivered. Its separately managed contact link and unavailable/CORS-error fallback need storefront verification.
+
+## Local storefront check
+
+Only an explicit whole-order tracking question can start a saved-order lookup. Questions about replacement parcels, the remainder of an order or an unspecified parcel offer direct contact or ask which parcel the shopper means. A previous order lookup supplies no evidence about a later parcel.
+
+From the repository root, run `node saas/server/tests/public-support-storefront-browser-check.mjs` with Node 22 and local Playwright Chromium. The test loads the checked-in Shopify widget in desktop and mobile viewports and sends its requests to Runvara on loopback. Synthetic orders cover a fulfilled order awaiting carrier confirmation, conflicting statuses and a mismatched checkout email. The test also checks that ordinary questions omit order details and that a failed lookup offers a direct contact link. The published Shopify theme and hosted service require separate verification.
 
 ## Bounded hosted acceptance and closure (not authorized by this document)
 
