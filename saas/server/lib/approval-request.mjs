@@ -74,9 +74,13 @@ export async function createApprovalRequest({ store, auth, intent, admit, before
     detail: { approvalId: approval.id, actionType: approval.type, financialImpact: approval.financialImpact } });
   let acknowledged = false;
   const guards = beforeSave?.(state);
+  if (guards?.parcel2goReviewPermit !== undefined && guards?.parcel2goTrackingPermit !== undefined) {
+    throw fail('APPROVAL_REQUEST_PERSISTENCE_INVALID');
+  }
   try {
     await store.save(workspaceId, state, { ownedSnapshot: true, beforeEffects: guards?.beforeEffects,
-      ...(guards?.parcel2goReviewPermit!==undefined?{parcel2goReviewPermit:guards.parcel2goReviewPermit}:{}),beforeCommit: snapshot => {
+      ...(guards?.parcel2goReviewPermit!==undefined?{parcel2goReviewPermit:guards.parcel2goReviewPermit}:{}),
+      ...(guards?.parcel2goTrackingPermit!==undefined?{parcel2goTrackingPermit:guards.parcel2goTrackingPermit}:{}),beforeCommit: snapshot => {
       guards?.beforeCommit(snapshot);
       if (findApprovalRequest(snapshot, auth, intent)?.id !== approval.id) throw fail('APPROVAL_REQUEST_STATE_INVALID');
     } });
